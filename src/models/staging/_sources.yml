@@ -4,7 +4,7 @@ sources:
   - name: gharchive
     description: Bronze and silver tables maintained by the gharchive_etl Lakeflow pipeline.
     database: "{{ var('catalog', 'workspace') }}"
-    schema: "{{ var('pipeline_schema', 'gharchive_dev') }}"
+    schema: "{{ target.schema if target.name == 'ci' else var('pipeline_schema', 'gharchive_dev') }}"
     tables:
       - name: bronze_events
         description: Landed event rows with their original archive file path.

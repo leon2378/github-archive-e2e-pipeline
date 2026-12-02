@@ -101,11 +101,12 @@ The key choices, and the trade-offs behind them.
   before downloading and writes a separate outcome receipt after landing. Filtered exports use a
   separate prefix. The dbt model `ops_archive_hours` reconciles receipts with bronze file paths.
   It bridges missed production schedules from the first audited production run and only expects
-  explicitly requested hours for manual backfills. Existing bronze files also count as loaded. Auto Loader tracks processed files, so no file is loaded
-  twice. Enrichment consults the UTC day's landed records on each attempt and skips finished repo IDs.
-  It checkpoints every 50 queue items, preserves the remaining daily budget across repairs, and
-  retries the task once on a transient failure. A process interruption can replay the in-flight
-  batch. The `--force` option explicitly rechecks the queue.
+  explicitly requested hours for manual backfills. Pre-existing bronze files count as loaded.
+  The file-level counts update incrementally. A backfill exits with an error if a requested hour
+  is still unpublished after 36 hours. Enrichment reads the UTC day's landed records and skips
+  finished repo IDs. It checkpoints every 50 queue items and counts completed quota-consuming
+  fetches toward the daily budget across retries. The job retries once after a transient failure.
+  A process interruption can replay the in-flight batch. The `--force` option rechecks the queue.
   Raw repeats stay visible in the staging uniqueness warning. The incremental
   `int_events_by_id` table keeps the first observation of each event ID. Both activity facts
   aggregate these canonical rows. A replay days later can advance the watermark without counting
@@ -157,9 +158,9 @@ The key choices, and the trade-offs behind them.
 - **Dashboard as code.** The AI/BI dashboard is a JSON file in the repo. Its queries use
   unqualified table names, and each target points them at its own gold schema, so the dev and
   prod dashboards come from one definition.
-- **Freshness monitoring.** `dbt source freshness` warns when the newest event is 36 hours old and fails
-  the job after 72. A separate final dbt test flags requested hours still missing or awaiting a complete load after 36 hours. This catches silent upstream failures, such as GH Archive pausing publication
-  or an ingestion task failing several nights in a row.
+- **Freshness monitoring.** `dbt source freshness` warns when the newest event is 36 hours old
+  and fails the job after 72 hours. A final dbt test flags any requested hour still missing or
+  awaiting a complete load after 36 hours.
 
 ## The data
 
@@ -302,7 +303,9 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
 
 1. Push this repo to GitHub (public repos get unlimited Actions minutes).
 2. Add repository secrets `DATABRICKS_HOST` (your workspace URL) and `DATABRICKS_TOKEN`.
-3. Push to `main`. **CI/CD** lints, tests, validates the bundle, then deploys the `prod` target.
+3. Open a pull request. CI lints Python, runs pytest and parses the dbt project. SQL changes on
+   trusted branches also run a dbt build in a temporary Unity Catalog schema on the starter
+   warehouse. A push to `main` deploys the production bundle after the required checks pass.
 4. The prod job runs daily at 03:00 UTC: GH Archive ingestion, repo enrichment, the pipeline and
    dbt, in that order. It emails you if anything fails.
 5. To backfill history, open **Manual backfill** in the Actions tab, click **Run workflow**, and
@@ -314,6 +317,12 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
    databricks bundle plan -t prod
    databricks bundle deploy -t prod --auto-approve
    ```
+
+The warehouse check creates 339 synthetic archive hours. One historical hour is initially
+missing, so the dashboard can rank the 168-hour current window and leaves growth blank. CI then
+backfills the missing hour with one new event and one replay. The expected result is 339 unique
+events and 0% star growth across two complete windows. The check also upgrades legacy activity
+tables. It removes the schema created for that run when the checks finish.
 
 ### 4. The dashboard
 

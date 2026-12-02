@@ -22,6 +22,9 @@ models:
 unit_tests:
   - name: replay_in_a_later_archive_file_counts_once
     model: int_events_by_id
+    # dbt requires an existing incremental target to unit-test one. CI bootstraps it explicitly.
+    config:
+      enabled: "{{ target.name == 'ci' }}"
     overrides:
       macros: { is_incremental: false }
     given:

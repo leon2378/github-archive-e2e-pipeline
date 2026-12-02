@@ -1,0 +1,118 @@
+{% macro ci_fixture_schema() %}
+    {% if target.name != 'ci' or not modules.re.fullmatch('gharchive_ci_[0-9]+_[0-9]+', target.schema) %}
+        {{ exceptions.raise_compiler_error('Expected a run-specific gharchive_ci schema') }}
+    {% endif %}
+    {{ return(adapter.quote('workspace') ~ '.' ~ adapter.quote(target.schema)) }}
+{% endmacro %}
+
+{% macro ci_create_schema() %}
+    {% do run_query('create schema ' ~ ci_fixture_schema()) %}
+{% endmacro %}
+
+{% macro ci_drop_schema() %}
+    {% do run_query('drop schema if exists ' ~ ci_fixture_schema() ~ ' cascade') %}
+{% endmacro %}
+
+{% macro ci_load_legacy_facts() %}
+    {% set schema = ci_fixture_schema() %}
+    {% call statement('legacy_repo_fact') %}
+        create table {{ schema }}.fct_repo_daily_activity using delta as
+        select date '2026-01-01' as event_date, -1L as repo_id, 99L as total_events,
+            timestamp '2026-03-01' as _loaded_through
+    {% endcall %}
+    {% call statement('legacy_hourly_fact') %}
+        create table {{ schema }}.fct_hourly_activity using delta as
+        select date '2026-01-01' as event_date, 0 as event_hour, 'ObsoleteEvent' as event_type,
+            99L as events, timestamp '2026-03-01' as _loaded_through
+    {% endcall %}
+{% endmacro %}
+
+{% macro ci_load_events(repaired=false) %}
+    {% set schema = ci_fixture_schema() %}
+    {% call statement('fixture_events') %}
+        create or replace view {{ schema }}.silver_events as
+        with slots as (
+            select id as event_slot, id as source_slot from range(339)
+            {% if repaired %}
+                union all select 0, 24  -- a replay inside the recovered archive file
+            {% else %}
+                where id <> 24
+            {% endif %}
+        ),
+        events as (
+            select *,
+                timestampadd(hour, event_slot, timestamp '2026-01-01') as created_at,
+                timestampadd(hour, source_slot, timestamp '2026-01-01') as source_hour
+            from slots
+        )
+        select cast(event_slot as string) as event_id, 'WatchEvent' as event_type, 'started' as action,
+            created_at, cast(created_at as date) as event_date, hour(created_at) as event_hour,
+            1L as actor_id, 'human' as actor_login, false as is_bot, 1L as repo_id,
+            'demo/repo' as repo_name, 'demo' as repo_owner, 'demo' as org_login,
+            concat('/events/', date_format(source_hour, 'yyyy-MM-dd-H'), '.json.gz') as _source_file,
+            case when source_slot = 24 then timestamp '2026-02-01' else source_hour end as _ingested_at
+        from events
+    {% endcall %}
+    {% call statement('fixture_bronze') %}
+        create or replace view {{ schema }}.bronze_events as
+        select _source_file, _ingested_at from {{ schema }}.silver_events
+    {% endcall %}
+    {% call statement('fixture_attempts') %}
+        create or replace view {{ schema }}.archive_hour_attempts as
+        with hours as (
+            select id, cast(timestampadd(hour, id, timestamp '2026-01-01') as string) as source_hour
+            from range(339)
+        )
+        select source_hour,
+            timestamp '2026-02-01' as checked_at, true as continuous,
+            'uploaded' as status, case when id = 24 then 2L else 1L end as rows_written
+        from hours where id <> 5  -- one already-loaded legacy file has no receipt
+            {% if not repaired %} and id <> 24 {% endif %}
+        union all
+        select source_hour, timestamp '2026-01-01', true, 'planned', cast(null as bigint)
+        from hours where id in (0, 338)
+    {% endcall %}
+{% endmacro %}
+
+{% macro ci_load_repos() %}
+    {% set schema = ci_fixture_schema() %}
+    {% call statement('fixture_fetches') %}
+        create view {{ schema }}.silver_repo_fetches as
+        select 1L as repo_id, 1L as queued_repo_id, 'demo/repo' as requested_name,
+            'demo/repo' as full_name, timestamp '2026-01-14' as fetched_at, 200 as http_status,
+            'ok' as fetch_outcome, 'demo-etag' as etag, 500L as stargazers_count,
+            1L as forks_count, 1L as open_issues_count, 1L as subscribers_count,
+            timestamp '2026-01-14' as pushed_at, timestamp '2026-01-14' as _ingested_at
+    {% endcall %}
+    {% call statement('fixture_history') %}
+        create view {{ schema }}.silver_repo_history as
+        select 1L as repo_id, 'demo/repo' as full_name, 'demo' as owner_login, 'User' as owner_type,
+            'Fixture repo' as description, cast(null as string) as homepage, 'Python' as language,
+            array('test') as topics, 'MIT' as license_spdx_id, false as is_fork,
+            cast(null as string) as parent_full_name, false as is_archived, false as is_disabled,
+            false as is_template, 'public' as visibility, 'main' as default_branch,
+            timestamp '2020-01-01' as repo_created_at, timestamp '2026-01-14' as __START_AT,
+            cast(null as timestamp) as __END_AT
+    {% endcall %}
+{% endmacro %}
+
+{% macro ci_assert_activity(repaired=false) %}
+    {% set schema = ci_fixture_schema() %}
+    {% set expected = 339 if repaired else 338 %}
+    {% set check %}
+        select
+            (select sum(total_events) from {{ schema }}.fct_repo_daily_activity) = {{ expected }}
+            and (select sum(events) from {{ schema }}.fct_hourly_activity) = {{ expected }}
+            and (select count(*) from {{ schema }}.ops_archive_hours where state = 'missing')
+                = {{ 0 if repaired else 1 }}
+            and exists (
+                select 1 from {{ schema }}.rpt_trending_repos
+                where repo_id = 1 and as_of_date = date '2026-01-14' and stars_in_window = 168
+                and {% if repaired %} stars_prior_window = 168 and star_growth_pct = 0
+                    {% else %} stars_prior_window is null and star_growth_pct is null {% endif %}
+            )
+    {% endset %}
+    {% if execute and not run_query(check).rows[0][0] %}
+        {{ exceptions.raise_compiler_error('Unexpected hourly totals or trending comparison in the CI fixture') }}
+    {% endif %}
+{% endmacro %}
