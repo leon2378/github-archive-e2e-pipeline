@@ -31,6 +31,36 @@ Measured in production, Sep 23 – Oct 2, 2026:
 | Test coverage | 29 pytest tests, 40 dbt data tests, 5 dbt unit tests, source freshness checks |
 | Deployment | Every push to `main` is linted, tested, validated and deployed by CI |
 
+### Production snapshot — 2 December 2026
+
+Scheduled run `769734753077125` of `[prod] gharchive_daily` succeeded. It started at
+03:00:03.428 UTC and finished at 03:12:13.950 UTC, for an elapsed time of **12m 10.522s**.
+
+| Task | First-attempt result | Elapsed |
+|---|---|---:|
+| `ingest_gharchive` | Succeeded | 36.190s |
+| `enrich_repos` | Succeeded | 7m 56.117s |
+| `refresh_pipeline` | Succeeded | 1m 21.982s |
+| `dbt_build` | Succeeded | 2m 51.210s |
+
+After `dbt_build`, `workspace.gharchive_gold.ops_reporting_window` reported an
+`as_of_date` of `2026-12-01`, the latest complete UTC day.
+
+| Seven-day window (UTC, inclusive) | Complete hours |
+|---|---:|
+| Current · 25 November–1 December | 93 / 168 |
+| Prior · 18–24 November | 0 / 168 |
+
+The archive audit had no entries for 243 hours from 18 November 00:00 through
+28 November 02:00 UTC. With the current window incomplete, `rpt_trending_repos`
+returned **0 ranked rows** and published **0 star-growth values**.
+
+At run completion, `ops_archive_hours` showed **0 overdue `missing` hours** and
+**0 overdue `landed` hours** under the 36-hour rule. The only hour still marked
+`missing` was 2 December 02:00 UTC. The latest loaded archive, 01:00 UTC, had 3,022 bronze
+rows. In `fct_hourly_activity`, the latest event hour was also 01:00 UTC, with
+**2,959 events**.
+
 ## Architecture
 
 ```mermaid
@@ -72,7 +102,7 @@ via `AUTO CDC`, 834 repos upserted).
 | Processing | **Auto Loader** + **Lakeflow Spark Declarative Pipelines** (PySpark, serverless), **AUTO CDC** for SCD Type 2 |
 | Data quality | Pipeline **expectations**, **dbt** data and singular tests, dbt **unit tests**, source freshness |
 | Transformation | **dbt** (dbt-databricks) on a serverless SQL warehouse |
-| Orchestration | **Lakeflow Jobs**: ingestion → enrichment → pipeline → dbt, on one schedule |
+| Orchestration | **Lakeflow Jobs** runs ingestion and enrichment in parallel, then refreshes the pipeline and runs dbt on the same schedule |
 | Infra as code / CI/CD | **Declarative Automation Bundles** (formerly Asset Bundles) + GitHub Actions |
 | Serving | **AI/BI dashboard** + **Genie** (natural-language questions over the gold tables) |
 | Tooling | venv or conda, pip, **ruff**, **pytest** |
