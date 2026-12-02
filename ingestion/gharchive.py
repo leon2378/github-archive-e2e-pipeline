@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import logging
 import os
 import tempfile
@@ -29,11 +30,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import orjson
 
 from .sinks import LocalSink, Sink, VolumeSink
+from .warehouse import query_table
 
 log = logging.getLogger("gharchive")
 
@@ -159,19 +162,25 @@ def ingest_hour(
     client: httpx.Client,
     workdir: Path,
     event_types: frozenset[str] | None,
-) -> str:
+) -> tuple[str, int | None]:
     key = hour_key(hour)
     rel_path = target_path(hour)
+    if event_types:
+        # A subset must never satisfy the daily job's full-hour existence check.
+        selection = hashlib.sha256(orjson.dumps(sorted(event_types))).hexdigest()[:16]
+        rel_path = f"filtered/{selection}/{rel_path}"
     if sink.exists(rel_path):
-        return "skipped"
+        return "skipped", None
 
     raw = workdir / f"{key}.raw.json.gz"
     slim = workdir / f"{key}.json.gz"
     try:
         if not download(client, key, raw):
             log.warning("%s: not published on GH Archive (yet), skipping", key)
-            return "missing"
+            return "missing", None
         stats = slim_file(raw, slim, event_types)
+        if not event_types and stats.bad_lines and stats.events_out == 0:
+            raise ValueError(f"{key}: archive contained only malformed events")
         sink.put(slim, rel_path)
         log.info(
             "%s: %d events -> %d kept, %d bad lines, %.1f MB -> %.1f MB",
@@ -182,10 +191,30 @@ def ingest_hour(
             raw.stat().st_size / 1e6,
             slim.stat().st_size / 1e6,
         )
-        return "uploaded"
+        return "uploaded", stats.events_out
     finally:
         raw.unlink(missing_ok=True)
         slim.unlink(missing_ok=True)
+
+
+def write_hour_audit(
+    sink: Sink,
+    path: Path,
+    outcomes: Iterable[tuple[datetime, str, int | None]],
+    continuous_from: datetime | None,
+) -> None:
+    checked_at = datetime.now(UTC).isoformat()
+    with path.open("wb") as audit:
+        for hour, status, rows in outcomes:
+            record = {
+                "source_hour": hour.astimezone(UTC).strftime("%Y-%m-%d %H:00:00"),
+                "checked_at": checked_at,
+                "status": status,
+                "rows_written": rows,
+                "continuous": continuous_from is not None and hour >= continuous_from,
+            }
+            audit.write(orjson.dumps(record, option=orjson.OPT_APPEND_NEWLINE))
+    sink.put(path, f"archive_hours/{path.name}")
 
 
 def run(
@@ -193,25 +222,48 @@ def run(
     sink: Sink,
     event_types: frozenset[str] | None = None,
     workers: int = 4,
+    continuous_from: datetime | None = None,
+    overdue_before: datetime | None = None,
 ) -> Counter[str]:
     """Ingest the given hours in parallel. Returns a count per outcome."""
     counts: Counter[str] = Counter()
+    hours = list(dict.fromkeys(hours))
+    if not hours:
+        return counts
+    batch_id = uuid4().hex
     timeout = httpx.Timeout(120.0, connect=15.0)
     with (
         tempfile.TemporaryDirectory() as tmp,
         httpx.Client(timeout=timeout, follow_redirects=True) as client,
         ThreadPoolExecutor(max_workers=workers) as pool,
     ):
+        workdir = Path(tmp)
+        if not event_types:
+            # Write the plan first so interruptions also leave a recoverable record.
+            write_hour_audit(
+                sink,
+                workdir / f"{batch_id}-plan.json",
+                ((h, "planned", None) for h in hours),
+                continuous_from,
+            )
         futures = {
             pool.submit(ingest_hour, hour, sink, client, Path(tmp), event_types): hour
             for hour in hours
         }
+        outcomes = []
         for future in as_completed(futures):
+            hour = futures[future]
             try:
-                counts[future.result()] += 1
+                status, rows = future.result()
+                if status == "missing" and overdue_before is not None and hour < overdue_before:
+                    status = "overdue"
             except Exception:
-                log.exception("%s: failed", hour_key(futures[future]))
-                counts["failed"] += 1
+                log.exception("%s: failed", hour_key(hour))
+                status, rows = "failed", None
+            counts[status] += 1
+            outcomes.append((hour, status, rows))
+        if not event_types:
+            write_hour_audit(sink, workdir / f"{batch_id}-outcomes.json", outcomes, continuous_from)
     return counts
 
 
@@ -238,6 +290,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Hour to stop before, UTC (exclusive). Default: the current hour.",
     )
     parser.add_argument("--lookback-hours", type=int, default=48)
+    parser.add_argument("--repair-table", help="dbt archive-hour ledger for scheduled gap recovery")
+    parser.add_argument("--repair-limit", type=int, default=0, help="Older gaps to retry per run")
     parser.add_argument(
         "--volume-path",
         default=os.environ.get("LANDING_VOLUME_PATH", DEFAULT_VOLUME_PATH),
@@ -274,9 +328,29 @@ def main(argv: list[str] | None = None) -> int:
     destination = args.output_dir or args.volume_path
     log.info("Ingesting %d hours [%s, %s) into %s", len(hours), start, end, destination)
 
-    counts = run(hours, sink, args.event_types, args.workers)
+    continuous_from = None
+    if args.repair_limit > 0 and not (args.start or args.end or args.event_types):
+        if not args.repair_table:
+            raise SystemExit("--repair-limit requires --repair-table")
+        continuous_from = start
+        # Least recently tried first, so an unpublished hour cannot starve newer gaps.
+        sql = (
+            "select cast(source_hour as string) from {table} where state = 'missing' "
+            f"and source_hour < cast('{start:%Y-%m-%d %H:00:00}' as timestamp_ntz) "
+            f"order by last_attempt_at nulls first, source_hour limit {args.repair_limit}"
+        )
+        repairs = query_table(args.repair_table, sql) or []
+        hours.extend(parse_hour(row[0]) for row in repairs)
+    counts = run(
+        hours,
+        sink,
+        args.event_types,
+        args.workers,
+        continuous_from,
+        overdue_before=datetime.now(UTC) - timedelta(hours=36),
+    )
     log.info("Done: %s", dict(counts))
-    return 1 if counts["failed"] else 0
+    return int(bool(counts["failed"] or counts["overdue"]))
 
 
 if __name__ == "__main__":

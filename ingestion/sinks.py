@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Protocol
 
 
 class Sink(Protocol):
     def exists(self, rel_path: str) -> bool: ...
-    def has_files(self, rel_dir: str) -> bool: ...
+    def files(self, rel_dir: str) -> list[str]: ...
+    def read(self, rel_path: str) -> bytes: ...
     def put(self, local: Path, rel_path: str) -> None: ...
 
 
@@ -39,12 +41,16 @@ class VolumeSink:
             return False
         return True
 
-    def has_files(self, rel_dir: str) -> bool:
+    def files(self, rel_dir: str) -> list[str]:
         try:
             entries = self.client.files.list_directory_contents(f"{self.root}/{rel_dir}")
-            return any(not entry.is_directory for entry in entries)
+            return [f"{rel_dir}/{entry.name}" for entry in entries if not entry.is_directory]
         except self._not_found:
-            return False
+            return []
+
+    def read(self, rel_path: str) -> bytes:
+        with self.client.files.download(f"{self.root}/{rel_path}").contents as stream:
+            return stream.read()
 
     def put(self, local: Path, rel_path: str) -> None:
         with local.open("rb") as f:
@@ -60,11 +66,22 @@ class LocalSink:
     def exists(self, rel_path: str) -> bool:
         return (self.root / rel_path).exists()
 
-    def has_files(self, rel_dir: str) -> bool:
+    def files(self, rel_dir: str) -> list[str]:
         folder = self.root / rel_dir
-        return folder.is_dir() and any(p.is_file() for p in folder.iterdir())
+        if not folder.is_dir():
+            return []
+        return [f"{rel_dir}/{p.name}" for p in folder.iterdir() if p.is_file()]
+
+    def read(self, rel_path: str) -> bytes:
+        return (self.root / rel_path).read_bytes()
 
     def put(self, local: Path, rel_path: str) -> None:
         target = self.root / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(local, target)
+        with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".part", delete=False) as f:
+            temp = Path(f.name)
+        try:
+            shutil.copyfile(local, temp)
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)

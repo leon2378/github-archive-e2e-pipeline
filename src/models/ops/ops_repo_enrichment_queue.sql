@@ -12,8 +12,8 @@
 -- Time is measured against the latest day of data rather than the clock, like the reports.
 
 with latest_day as (
-    select cast(max(event_date) as timestamp) as as_of
-    from {{ ref('fct_repo_daily_activity') }}
+    select cast(as_of_date as timestamp) as as_of
+    from {{ ref('ops_reporting_window') }}
 ),
 
 fetch_state as (

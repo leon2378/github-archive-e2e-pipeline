@@ -13,5 +13,6 @@ select
     repo_name,
     repo_owner,
     org_login,
-    _ingested_at
+    _ingested_at,
+    _source_file
 from {{ source('gharchive', 'silver_events') }}

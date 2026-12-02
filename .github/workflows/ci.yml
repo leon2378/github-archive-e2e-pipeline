@@ -26,8 +26,91 @@ jobs:
       - run: ruff format --check .
       - run: pytest
 
+  dbt:
+    name: Check dbt models
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      DBT_PROFILES_DIR: dbt_profiles
+      DBT_TARGET: ci
+      DBT_HOST: parse-only.invalid
+      DBT_ACCESS_TOKEN: parse-only
+      DBT_CI_SCHEMA: gharchive_ci_${{ github.run_id }}_${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dbt.txt -r requirements.txt
+      - run: dbt deps --target ci
+      - run: dbt parse --target ci --no-partial-parse
+      - name: Detect changes that need a warehouse build
+        id: changes
+        if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          changed=true
+          if git cat-file -e "$BASE_SHA^{commit}" &&
+             git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- src/models src/macros src/tests \
+               src/gharchive_etl dbt_profiles dbt_project.yml packages.yml package-lock.yml \
+               requirements-dbt.txt .github/workflows/ci.yml; then
+            changed=false
+          fi
+          echo "sql=$changed" >> "$GITHUB_OUTPUT"
+      - name: Resolve the dev SQL warehouse
+        if: steps.changes.outputs.sql == 'true'
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          from databricks.sdk import WorkspaceClient
+
+          client = WorkspaceClient()
+          warehouse = next(w for w in client.warehouses.list() if w.name == "Serverless Starter Warehouse")
+          host = urlsplit(client.config.host).hostname
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"DBT_HOST={host}", f"DBT_WAREHOUSE_ID={warehouse.id}", sep="\n", file=env)
+          PY
+      - name: Create isolated dev schema
+        id: create_schema
+        if: steps.changes.outputs.sql == 'true'
+        env:
+          DBT_ACCESS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: dbt run-operation ci_create_schema --target ci
+      - name: Build and repair the hourly fixture
+        if: steps.changes.outputs.sql == 'true'
+        env:
+          DBT_ACCESS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          dbt run-operation ci_load_repos --target ci
+          dbt run-operation ci_load_events --target ci
+          dbt run-operation ci_load_legacy_facts --target ci
+          dbt run --select +int_events_by_id --target ci
+          dbt build --exclude tag:archive_health --target ci
+          dbt run-operation ci_assert_activity --target ci
+          dbt run-operation ci_load_events --target ci --args '{repaired: true}'
+          dbt run --select int_archive_file_loads int_events_by_id fct_repo_daily_activity fct_hourly_activity \
+            ops_archive_hours ops_archive_days ops_reporting_window rpt_trending_repos --target ci
+          dbt test --select tag:archive_health --target ci
+          dbt run-operation ci_assert_activity --target ci --args '{repaired: true}'
+      - name: Remove this run's dev schema
+        if: always() && steps.create_schema.outcome == 'success'
+        env:
+          DBT_ACCESS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: dbt run-operation ci_drop_schema --target ci
+
   validate:
     name: Validate bundle
+    if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -39,7 +122,7 @@ jobs:
 
   deploy:
     name: Deploy to prod
-    needs: [test, validate]
+    needs: [test, dbt, validate]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

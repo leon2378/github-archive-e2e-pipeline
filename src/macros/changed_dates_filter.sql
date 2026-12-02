@@ -1,22 +1,20 @@
-{#
-    Incremental helper for date-grained models.
-
-    On incremental runs, keeps only the event dates that received new rows since the model last
-    ran. Those dates are then recomputed in full and merged, so late-arriving or backfilled data
-    corrects existing aggregates instead of being skipped. On full refreshes it keeps everything.
-
-    Models using it must output `max(_ingested_at) as _loaded_through`.
-#}
+{# Also rebuild dates left over from the pre-deduplication version of the facts. #}
 {% macro changed_dates_filter(relation) -%}
-    {%- if is_incremental() -%}
-    event_date in (
-        select distinct event_date
-        from {{ relation }}
-        where _ingested_at > (
-            select coalesce(max(_loaded_through), timestamp '1970-01-01') from {{ this }}
-        )
-    )
-    {%- else -%}
-    true
-    {%- endif -%}
+    {% if is_incremental() %}
+        {% set columns = adapter.get_columns_in_relation(this) | map(attribute='name') | map('lower') | list %}
+        {% if '_first_loaded_at' in columns %}
+            event_date in (
+                select distinct event_date from {{ relation }}
+                where _last_seen_at >= (
+                    select coalesce(max(_loaded_through), timestamp '1970-01-01') from {{ this }}
+                )
+                union
+                select distinct event_date from {{ this }} where _first_loaded_at is null
+            )
+        {% else %}
+            true
+        {% endif %}
+    {% else %}
+        true
+    {% endif %}
 {%- endmacro %}

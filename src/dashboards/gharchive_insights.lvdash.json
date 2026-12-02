@@ -69,8 +69,7 @@
       "displayName": "Activity by hour (human vs bot)",
       "queryLines": [
         "with complete_days as (\n",
-        "  select event_date from fct_hourly_activity\n",
-        "  group by event_date having count(distinct event_hour) = 24\n",
+        "  select source_date as event_date from ops_archive_days where complete_hours = 24\n",
         "),\n",
         "hourly as (\n",
         "  select event_hour, sum(events) as events, sum(bot_events) as bot_events\n",
@@ -92,8 +91,7 @@
       "displayName": "Activity by day (human vs bot)",
       "queryLines": [
         "with complete_days as (\n",
-        "  select event_date from fct_hourly_activity\n",
-        "  group by event_date having count(distinct event_hour) = 24\n",
+        "  select source_date as event_date from ops_archive_days where complete_hours = 24\n",
         "),\n",
         "daily as (\n",
         "  select event_date, sum(events) as events, sum(bot_events) as bot_events\n",
@@ -111,8 +109,7 @@
       "displayName": "Pull requests per day",
       "queryLines": [
         "with complete_days as (\n",
-        "  select event_date from fct_hourly_activity\n",
-        "  group by event_date having count(distinct event_hour) = 24\n",
+        "  select source_date as event_date from ops_archive_days where complete_hours = 24\n",
         "),\n",
         "daily as (\n",
         "  select event_date,\n",
@@ -141,6 +138,17 @@
         "group by repo_name\n",
         "order by prs_merged desc\n",
         "limit 25"
+      ]
+    },
+    {
+      "name": "ds_coverage",
+      "displayName": "Reporting coverage",
+      "queryLines": [
+        "select\n",
+        "  coalesce(cast(as_of_date as string), 'Awaiting first complete day') as reporting_date,\n",
+        "  concat(current_hours, ' / ', expected_hours) as current_window_hours,\n",
+        "  concat(prior_hours, ' / ', expected_hours) as previous_window_hours\n",
+        "from ops_reporting_window"
       ]
     }
   ],
@@ -408,6 +416,138 @@
         },
         {
           "widget": {
+            "name": "w_coverage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_coverage",
+                  "fields": [
+                    {
+                      "name": "reporting_date",
+                      "expression": "`reporting_date`"
+                    },
+                    {
+                      "name": "current_window_hours",
+                      "expression": "`current_window_hours`"
+                    },
+                    {
+                      "name": "previous_window_hours",
+                      "expression": "`previous_window_hours`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 15,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "reporting_date",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "title": "Reporting through",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "current_window_hours",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "title": "Current window hours",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "previous_window_hours",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "title": "Previous window hours",
+                    "allowSearch": false,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Trending coverage in UTC",
+                "showDescription": true,
+                "description": "Rankings require a full current window. Growth also requires a full previous window."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
             "name": "w_trending",
             "queries": [
               {
@@ -477,7 +617,7 @@
           },
           "position": {
             "x": 0,
-            "y": 6,
+            "y": 9,
             "width": 3,
             "height": 9
           }
@@ -542,7 +682,7 @@
           },
           "position": {
             "x": 3,
-            "y": 6,
+            "y": 9,
             "width": 3,
             "height": 9
           }
@@ -767,7 +907,7 @@
           },
           "position": {
             "x": 0,
-            "y": 15,
+            "y": 18,
             "width": 6,
             "height": 7
           }
@@ -859,7 +999,7 @@
           },
           "position": {
             "x": 0,
-            "y": 22,
+            "y": 25,
             "width": 6,
             "height": 7
           }
@@ -951,7 +1091,7 @@
           },
           "position": {
             "x": 0,
-            "y": 29,
+            "y": 32,
             "width": 3,
             "height": 6
           }
@@ -1043,7 +1183,7 @@
           },
           "position": {
             "x": 3,
-            "y": 29,
+            "y": 32,
             "width": 3,
             "height": 6
           }
@@ -1239,7 +1379,7 @@
           },
           "position": {
             "x": 0,
-            "y": 35,
+            "y": 38,
             "width": 6,
             "height": 8
           }

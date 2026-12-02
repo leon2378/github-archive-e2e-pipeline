@@ -6,6 +6,15 @@
 gharchive:
   target: dev
   outputs:
+    ci:
+      type: databricks
+      host: "{{ env_var('DBT_HOST') }}"
+      token: "{{ env_var('DBT_ACCESS_TOKEN') }}"
+      http_path: "/sql/1.0/warehouses/{{ env_var('DBT_WAREHOUSE_ID', 'parse') }}"
+      catalog: workspace
+      schema: "{{ env_var('DBT_CI_SCHEMA', 'gharchive_ci_parse') }}"
+      threads: 2
+
     dev:
       type: databricks
       host: "{{ env_var('DBT_HOST') }}"

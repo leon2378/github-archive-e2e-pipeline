@@ -1,11 +1,18 @@
 import gzip
-from datetime import UTC, datetime
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import orjson
 import pytest
 
 from ingestion import gharchive
+
+
+@pytest.fixture
+def offline_download(monkeypatch):
+    # These orchestration tests replace download() itself and need no network transport.
+    monkeypatch.setattr(gharchive.httpx, "Client", lambda **kwargs: nullcontext())
 
 
 def make_event(**overrides) -> dict:
@@ -109,7 +116,9 @@ def test_slim_file_filters_event_types_and_skips_bad_lines(tmp_path):
     assert [e["id"] for e in read_gz(dst)] == ["1"]
 
 
-def test_run_uploads_new_hours_and_skips_existing_and_unpublished(tmp_path, monkeypatch):
+def test_run_uploads_new_hours_and_skips_existing_and_unpublished(
+    tmp_path, monkeypatch, offline_download
+):
     volume = tmp_path / "volume"
     hours = gharchive.hours_between(
         datetime(2026, 9, 1, 0, tzinfo=UTC), datetime(2026, 9, 1, 3, tzinfo=UTC)
@@ -133,3 +142,65 @@ def test_run_uploads_new_hours_and_skips_existing_and_unpublished(tmp_path, monk
     assert existing.read_bytes() == b"loaded earlier"
     uploaded = read_gz(volume / "events/2026-09-01/2026-09-01-1.json.gz")
     assert [e["id"] for e in uploaded] == ["2026-09-01-1"]
+    [plan] = (volume / "archive_hours").glob("*-plan.json")
+    [outcomes] = (volume / "archive_hours").glob("*-outcomes.json")
+    assert len(plan.read_text().splitlines()) == 3
+    audit = {r["status"]: r for r in map(orjson.loads, outcomes.read_bytes().splitlines())}
+    assert audit["uploaded"]["rows_written"] == 1
+    assert audit["missing"]["source_hour"] == "2026-09-01 02:00:00"
+    assert audit["skipped"]["rows_written"] is None
+
+
+def test_scheduled_run_repairs_an_old_gap_without_expanding_the_monitored_period(
+    tmp_path, monkeypatch, offline_download
+):
+    def queue(table, query):
+        assert table == "cat.gold.ops_archive_hours" and "limit 1" in query
+        return [["2024-01-01 05:00:00"]]
+
+    def download(client, key, dst):
+        write_gz(dst, [orjson.dumps(make_event(id=key))])
+        return True
+
+    monkeypatch.setattr(gharchive, "query_table", queue)
+    monkeypatch.setattr(gharchive, "download", download)
+    args = [
+        "--output-dir",
+        str(tmp_path),
+        "--lookback-hours",
+        "1",
+        "--repair-table",
+        "cat.gold.ops_archive_hours",
+        "--repair-limit",
+        "1",
+    ]
+    assert gharchive.main(args) == 0
+    [plan] = (tmp_path / "archive_hours").glob("*-plan.json")
+    rows = list(map(orjson.loads, plan.read_bytes().splitlines()))
+    assert len(rows) == 2
+    assert {r["source_hour"] for r in rows if not r["continuous"]} == {"2024-01-01 05:00:00"}
+    assert (tmp_path / "events/2024-01-01/2024-01-01-5.json.gz").exists()
+
+
+def test_publication_grace_and_overdue_backfill_exit_codes(tmp_path, offline_download, monkeypatch):
+    monkeypatch.setattr(gharchive, "download", lambda *args: False)
+    end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    for stop, code in [(end, 0), (end - timedelta(days=5), 1)]:
+        assert (
+            gharchive.main(
+                [
+                    "--output-dir",
+                    str(tmp_path),
+                    "--start",
+                    (stop - timedelta(hours=1)).isoformat(),
+                    "--end",
+                    stop.isoformat(),
+                ]
+            )
+            == code
+        )
+    outcomes = [
+        orjson.loads(p.read_bytes())["status"]
+        for p in (tmp_path / "archive_hours").glob("*-outcomes.json")
+    ]
+    assert sorted(outcomes) == ["missing", "overdue"]

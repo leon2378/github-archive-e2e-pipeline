@@ -1,9 +1,9 @@
 """Enrich repos with metadata from the GitHub REST API and land it in a Unity Catalog volume.
 
 Which repos to fetch is decided in dbt (the `ops_repo_enrichment_queue` model). This job works
-through that queue: it reads the top rows, fetches each repo, and writes one gzipped NDJSON file
-per run. Every attempt is recorded, including repos that no longer exist, so downstream models
-can tell "not fetched yet" apart from "deleted".
+through that queue: it reads the top rows, fetches each repo, and checkpoints gzipped NDJSON batches
+for same-day repair. Terminal outcomes include unavailable repos. Transient errors remain eligible
+for a retry.
 
 - Conditional requests: when the queue has a repo's ETag, the request sends If-None-Match. A 304
   reply means nothing changed, and GitHub doesn't count it against the rate limit.
@@ -24,27 +24,30 @@ import argparse
 import gzip
 import logging
 import os
-import re
 import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from io import BytesIO
+from itertools import batched
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import orjson
 
 from .sinks import LocalSink, Sink, VolumeSink
+from .warehouse import DEFAULT_WAREHOUSE, query_table
 
 log = logging.getLogger("github_repos")
 
 API_URL = "https://api.github.com"
 DEFAULT_VOLUME_PATH = "/Volumes/workspace/gharchive_dev/landing"
 DEFAULT_QUEUE_TABLE = "workspace.gharchive_dev_gold.ops_repo_enrichment_queue"
-DEFAULT_WAREHOUSE = "Serverless Starter Warehouse"
 STATUS_NAMES = {200: "ok", 304: "not_modified", 403: "blocked", 404: "not_found", 451: "blocked"}
+CHECKPOINT_SIZE = 50
 
 
 @dataclass(frozen=True)
@@ -74,32 +77,10 @@ def read_queue_file(path: Path, limit: int) -> list[QueueItem]:
 
 def read_queue_table(table: str, limit: int, warehouse: str) -> list[QueueItem] | None:
     """Read the top of the queue table through a SQL warehouse. None if the table doesn't exist."""
-    from databricks.sdk import WorkspaceClient
-    from databricks.sdk.service.sql import StatementState
-
-    if not re.fullmatch(r"[\w`]+(\.[\w`]+){0,2}", table):
-        raise SystemExit(f"Not a valid table name: {table!r}")
-
-    w = WorkspaceClient()
-    warehouse_id = os.environ.get("DATABRICKS_WAREHOUSE_ID") or next(
-        (wh.id for wh in w.warehouses.list() if wh.name == warehouse), None
-    )
-    if warehouse_id is None:
-        raise SystemExit(f"SQL warehouse {warehouse!r} not found")
-
-    sql = f"select repo_id, repo_name, etag from {table} order by priority limit {int(limit)}"
-    resp = w.statement_execution.execute_statement(
-        warehouse_id=warehouse_id, statement=sql, wait_timeout="50s"
-    )
-    while resp.status.state in (StatementState.PENDING, StatementState.RUNNING):
-        time.sleep(2)
-        resp = w.statement_execution.get_statement(resp.statement_id)
-    if resp.status.state != StatementState.SUCCEEDED:
-        message = resp.status.error.message if resp.status.error else str(resp.status.state)
-        if "TABLE_OR_VIEW_NOT_FOUND" in message:
-            return None
-        raise RuntimeError(f"Queue query failed: {message}")
-    rows = (resp.result and resp.result.data_array) or []
+    sql = f"select repo_id, repo_name, etag from {{table}} order by priority limit {int(limit)}"
+    rows = query_table(table, sql, warehouse)
+    if rows is None:
+        return None
     return [QueueItem(int(repo_id), name, etag or None) for repo_id, name, etag in rows]
 
 
@@ -245,15 +226,15 @@ def run(
             counts["error"] += 1
             continue
 
-        fetched_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fetched_at = datetime.now(UTC).isoformat(timespec="microseconds")
         status = STATUS_NAMES.get(resp.status_code, "error")
         counts[status] += 1
         if resp.status_code != 304:
             spent += 1
         if status == "error":
             log.error("%s: unexpected HTTP %s", item.repo_name, resp.status_code)
-            continue
-        records.append(to_record(item, resp, fetched_at))
+        else:
+            records.append(to_record(item, resp, fetched_at))
 
         remaining = resp.headers.get("x-ratelimit-remaining")
         if remaining is not None and int(remaining) <= reserve:
@@ -273,7 +254,23 @@ def write_ndjson_gz(records: list[dict], path: Path) -> None:
 
 
 def target_path(now: datetime) -> str:
-    return f"repos/{now:%Y-%m-%d}/repos-{now:%Y%m%dT%H%M%SZ}.json.gz"
+    return f"repos/{now:%Y-%m-%d}/repos-{now:%Y%m%dT%H%M%SZ}-{uuid4().hex}.json.gz"
+
+
+def completed_today(sink: Sink, started: datetime) -> tuple[set[int], int]:
+    """Read durable outcomes, including files produced before per-repo resume was introduced."""
+    completed = set()
+    spent = 0
+    for path in sink.files(f"repos/{started:%Y-%m-%d}"):
+        if not (Path(path).name.startswith("repos-") and path.endswith(".json.gz")):
+            continue
+        with gzip.GzipFile(fileobj=BytesIO(sink.read(path))) as stream:
+            for line in stream:
+                row = orjson.loads(line)
+                if row["http_status"] in STATUS_NAMES:
+                    completed.add(row["repo_id"])
+                    spent += row["http_status"] != 304
+    return completed, spent
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -287,7 +284,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--warehouse", default=DEFAULT_WAREHOUSE, help="SQL warehouse name.")
     parser.add_argument("--limit", type=int, default=1500, help="Max queue rows to read.")
     parser.add_argument(
-        "--max-requests", type=int, default=900, help="Max quota-consuming API calls this run."
+        "--max-requests",
+        type=int,
+        default=900,
+        help="Max quota-consuming API calls for this UTC day's queue.",
     )
     parser.add_argument(
         "--volume-path",
@@ -298,7 +298,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Run even if enrichment already landed a file today (UTC).",
+        help="Recheck completed repos and use a fresh request budget.",
     )
     return parser.parse_args(argv)
 
@@ -310,12 +310,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    # The workflow has a backup schedule in case GitHub drops the first run, so enrichment runs
-    # at most once per UTC day: a second run would only spend API quota on the same repos.
     sink: Sink = LocalSink(args.output_dir) if args.output_dir else VolumeSink(args.volume_path)
-    today = f"repos/{datetime.now(UTC):%Y-%m-%d}"
-    if not args.force and sink.has_files(today):
-        log.info("Enrichment already ran today (%s has files); skipping. Use --force.", today)
+    started = datetime.now(UTC)
+    completed, spent = (set(), 0) if args.force else completed_today(sink, started)
+    budget = args.max_requests - spent
+    if budget <= 0:
+        log.info("Daily enrichment budget used; %d repos already completed.", len(completed))
         return 0
 
     if args.queue_file:
@@ -327,29 +327,30 @@ def main(argv: list[str] | None = None) -> int:
                 "Queue %s doesn't exist yet (built by the daily dbt run).", args.queue_table
             )
             return 0
+    items = [item for item in items if item.repo_id not in completed]
     if not items:
-        log.info("Queue is empty; nothing to do.")
+        log.info("No unfinished repos in the queue.")
         return 0
 
     token = clean_token(os.environ.get("GITHUB_TOKEN"))
     if not token:
         log.warning("GITHUB_TOKEN not set: unauthenticated requests are limited to 60/hour.")
 
-    log.info("Enriching up to %d of %d queued repos", args.max_requests, len(items))
-    with make_client(token) as client:
-        records, counts = run(items, client, max_requests=args.max_requests)
+    log.info("Resuming %d queued repos, remaining budget %d", len(items), budget)
+    counts: Counter[str] = Counter()
+    with make_client(token) as client, tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / "repos.json.gz"
+        for batch in batched(items, CHECKPOINT_SIZE):
+            records, outcomes = run(batch, client, max_requests=budget)
+            if records:
+                write_ndjson_gz(records, local)
+                sink.put(local, target_path(started))
+            counts.update(outcomes)
+            budget -= sum(outcomes[k] for k in ("ok", "not_found", "blocked", "error"))
+            if budget <= 0 or outcomes["stopped_rate_limited"] or outcomes["stopped_low_quota"]:
+                break
     log.info("Results: %s", dict(counts))
-
-    if records:
-        rel_path = target_path(datetime.now(UTC))
-        with tempfile.TemporaryDirectory() as tmp:
-            local = Path(tmp) / "repos.json.gz"
-            write_ndjson_gz(records, local)
-            sink.put(local, rel_path)
-        log.info("Landed %d records at %s", len(records), rel_path)
-
-    attempted = sum(counts[s] for s in ("ok", "not_modified", "not_found", "blocked", "error"))
-    return 1 if attempted and counts["error"] > attempted / 2 else 0
+    return int(counts["error"] > 0)
 
 
 if __name__ == "__main__":

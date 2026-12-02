@@ -2,6 +2,9 @@
     config(
         materialized='incremental',
         incremental_strategy='merge',
+        on_schema_change='append_new_columns',
+        not_matched_by_source_condition='DBT_INTERNAL_DEST._first_loaded_at is null',
+        not_matched_by_source_action='delete',
         unique_key=['event_date', 'repo_id'],
         liquid_clustered_by=['event_date'],
     )
@@ -10,8 +13,8 @@
 -- One row per repository per day with its headline activity metrics.
 with events as (
     select *
-    from {{ ref('stg_gharchive__events') }}
-    where {{ changed_dates_filter(ref('stg_gharchive__events')) }}
+    from {{ ref('int_events_by_id') }}
+    where {{ changed_dates_filter(ref('int_events_by_id')) }}
 )
 
 select
@@ -29,6 +32,7 @@ select
     count(distinct case when not is_bot then actor_id end) as unique_human_actors,
     count(*) as total_events,
     count_if(is_bot) as bot_events,
-    max(_ingested_at) as _loaded_through
+    min(_ingested_at) as _first_loaded_at,
+    max(_last_seen_at) as _loaded_through
 from events
 group by event_date, repo_id

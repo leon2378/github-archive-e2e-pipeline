@@ -1,7 +1,7 @@
 {{ config(materialized='table') }}
 
 -- Top repositories by stars in the most recent window, compared with the window before it.
--- The window ends at the latest date in the data rather than today, so backfilled history works.
+-- Rank complete windows. Comparison metrics are null until the preceding window is also complete.
 -- Language, description and age come from dim_repo; they are null until a repo is enriched
 -- (usually the day after it first trends).
 {%- set window_days = var('trending_window_days') %}
@@ -11,7 +11,8 @@ with daily as (
 ),
 
 as_of as (
-    select max(event_date) as as_of_date from daily
+    select as_of_date, prior_complete
+    from {{ ref('ops_reporting_window') }} where current_complete
 ),
 
 windowed as (
@@ -21,21 +22,24 @@ windowed as (
         as_of.as_of_date,
         sum(case when daily.event_date > date_sub(as_of.as_of_date, {{ window_days }})
             then daily.stars else 0 end) as stars_in_window,
-        sum(case when daily.event_date <= date_sub(as_of.as_of_date, {{ window_days }})
-            then daily.stars else 0 end) as stars_prior_window,
+        case when as_of.prior_complete then
+            sum(case when daily.event_date <= date_sub(as_of.as_of_date, {{ window_days }})
+                then daily.stars else 0 end)
+        end as stars_prior_window,
         sum(case when daily.event_date > date_sub(as_of.as_of_date, {{ window_days }})
             then daily.forks else 0 end) as forks_in_window
     from daily
     cross join as_of
     where daily.event_date > date_sub(as_of.as_of_date, {{ 2 * window_days }})
-    group by daily.repo_id, as_of.as_of_date
+      and daily.event_date <= as_of.as_of_date
+    group by daily.repo_id, as_of.as_of_date, as_of.prior_complete
 ),
 
 ranked as (
     select
         -- Stars are sparse in GH Archive, so ties are common: break them by forks, then name.
         row_number() over (
-            order by stars_in_window desc, forks_in_window desc, repo_name
+            order by stars_in_window desc, forks_in_window desc, repo_name, repo_id
         ) as trending_rank,
         repo_id,
         repo_name,

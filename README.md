@@ -96,9 +96,22 @@ The key choices, and the trade-offs behind them.
   extraction replayable and separate from transformation.
 - **Idempotent, self-healing ingestion.** Files are named by hour and skipped if already present,
   so the daily run uses an overlapping 48-hour window. A missed run fixes itself the next day,
-  and backfills can be re-run safely. Auto Loader tracks processed files, so no file is loaded
-  twice. Enrichment runs at most once per UTC day, so a rerun never spends API quota twice.
-  Events that GH Archive itself repeats are caught by a dbt `unique` test instead.
+  and backfills can be re-run safely. Production also retries up to 24 older missing hours from
+  the previous dbt build, least recently attempted first. Ingestion records its requested hours
+  before downloading and writes a separate outcome receipt after landing. Filtered exports use a
+  separate prefix. The dbt model `ops_archive_hours` reconciles receipts with bronze file paths.
+  It bridges missed production schedules from the first audited production run and only expects
+  explicitly requested hours for manual backfills. Pre-existing bronze files count as loaded.
+  The file-level counts update incrementally. A backfill exits with an error if a requested hour
+  is still unpublished after 36 hours. Enrichment reads the UTC day's landed records and skips
+  finished repo IDs. It checkpoints every 50 queue items and counts completed quota-consuming
+  fetches toward the daily budget across retries. The job retries once after a transient failure.
+  A process interruption can replay the in-flight batch. The `--force` option rechecks the queue.
+  Raw repeats stay visible in the staging uniqueness warning. The incremental
+  `int_events_by_id` table keeps the first observation of each event ID. Both activity facts
+  aggregate these canonical rows. A replay days later can advance the watermark without counting
+  another star, push or event. On upgrade the first dbt build recomputes the existing activity
+  facts, including historical dates, and removes obsolete pre-upgrade groups.
 - **Explicit bronze schema with rescued data.** New or unexpected fields go to `_rescued_data`
   instead of breaking the stream. `payload` has a different shape for each event type, so it's
   kept as JSON text and parsed in silver.
@@ -145,9 +158,9 @@ The key choices, and the trade-offs behind them.
 - **Dashboard as code.** The AI/BI dashboard is a JSON file in the repo. Its queries use
   unqualified table names, and each target points them at its own gold schema, so the dev and
   prod dashboards come from one definition.
-- **Freshness monitoring.** `dbt source freshness` warns after 36 hours without new data and fails
-  the job after 72. This catches silent upstream failures, such as GH Archive pausing publication
-  or an ingestion task failing several nights in a row.
+- **Freshness monitoring.** `dbt source freshness` warns when the newest event is 36 hours old
+  and fails the job after 72 hours. A final dbt test flags any requested hour still missing or
+  awaiting a complete load after 36 hours.
 
 ## The data
 
@@ -193,6 +206,7 @@ commits, and pull request merges arrive as `action = 'merged'`.
 | `silver_repo_fetches` | silver | one row per fetch attempt: outcome, ETag, metrics | streaming table with expectations |
 | `silver_repo_history` | silver | one row per repo version (SCD Type 2) | `AUTO CDC` |
 | `stg_gharchive__*` | staging | same as the silver table | dbt views |
+| `int_events_by_id` | intermediate | one row per distinct event ID | dbt incremental (merge) |
 | `int_repo_latest_fetch` | intermediate | repo: last check, ETag, availability, metrics | dbt view |
 | `dim_repo` | gold | repo (current version) | dbt table |
 | `fct_repo_daily_activity` | gold | repo × day | dbt incremental (merge) |
@@ -277,8 +291,10 @@ databricks bundle deploy -t dev
 databricks bundle run gharchive_daily -t dev
 ```
 
-On a fresh workspace, run the job twice: the first run builds the enrichment queue, and the
-second enriches the repos in it.
+The enrichment queue needs one complete UTC day of input. For a fresh dev workspace, set
+`BUNDLE_VAR_ingest_lookback_hours=48` for the initial job runs if quota permits, or backfill a
+complete day into the dev landing volume. The first complete day builds the most-active queue,
+and the next job processes it. The default three-hour dev run is an ingestion smoke test.
 
 Want to see the ingestion without Databricks? Write to a local folder instead:
 `python -m ingestion.gharchive --start 2026-09-01T00 --end 2026-09-01T01 --output-dir data`
@@ -287,7 +303,9 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
 
 1. Push this repo to GitHub (public repos get unlimited Actions minutes).
 2. Add repository secrets `DATABRICKS_HOST` (your workspace URL) and `DATABRICKS_TOKEN`.
-3. Push to `main`. **CI/CD** lints, tests, validates the bundle, then deploys the `prod` target.
+3. Open a pull request. CI lints Python, runs pytest and parses the dbt project. SQL changes on
+   trusted branches also run a dbt build in a temporary Unity Catalog schema on the starter
+   warehouse. A push to `main` deploys the production bundle after the required checks pass.
 4. The prod job runs daily at 03:00 UTC: GH Archive ingestion, repo enrichment, the pipeline and
    dbt, in that order. It emails you if anything fails.
 5. To backfill history, open **Manual backfill** in the Actions tab, click **Run workflow**, and
@@ -299,6 +317,12 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
    databricks bundle plan -t prod
    databricks bundle deploy -t prod --auto-approve
    ```
+
+The warehouse check creates 339 synthetic archive hours. One historical hour is initially
+missing, so the dashboard can rank the 168-hour current window and leaves growth blank. CI then
+backfills the missing hour with one new event and one replay. The expected result is 339 unique
+events and 0% star growth across two complete windows. The check also upgrades legacy activity
+tables. It removes the schema created for that run when the checks finish.
 
 ### 4. The dashboard
 
@@ -313,8 +337,11 @@ and job. Find it under **Dashboards** as `[dev] GitHub Activity Insights` or
 - events per day (human vs bot) and pull requests opened vs merged per day
 - the repos merging the most PRs, with how automated each one is
 
-The hourly and daily charts use complete UTC days only (all 24 hours loaded), so a partial
-latest day doesn't inflate its hours or show a false drop.
+The dashboard shows the latest complete UTC date and the observed source hours in each trending
+window. The hourly charts, daily charts and most-active enrichment list use complete archive days.
+Rankings appear once the current seven-day window is complete. Growth appears once the previous
+seven days are complete as well. A day with three hours at the nightly cutoff cannot depress the
+weekly growth rate.
 
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at
