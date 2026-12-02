@@ -6,10 +6,14 @@ sources:
     database: "{{ var('catalog', 'workspace') }}"
     schema: "{{ var('pipeline_schema', 'gharchive_dev') }}"
     tables:
+      - name: bronze_events
+        description: Landed event rows with their original archive file path.
+      - name: archive_hour_attempts
+        description: Ingestion plans and outcomes, including submitted hours with zero rows.
       - name: silver_events
         description: One row per GitHub event, typed and validated by pipeline expectations.
         config:
-          loaded_at_field: _ingested_at
+          loaded_at_field: created_at
           freshness:
             warn_after: { count: 36, period: hour }
             error_after: { count: 72, period: hour }

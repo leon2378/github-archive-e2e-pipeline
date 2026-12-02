@@ -96,7 +96,12 @@ The key choices, and the trade-offs behind them.
   extraction replayable and separate from transformation.
 - **Idempotent, self-healing ingestion.** Files are named by hour and skipped if already present,
   so the daily run uses an overlapping 48-hour window. A missed run fixes itself the next day,
-  and backfills can be re-run safely. Auto Loader tracks processed files, so no file is loaded
+  and backfills can be re-run safely. Production also retries up to 24 older missing hours from
+  the previous dbt build, least recently attempted first. Ingestion records its requested hours
+  before downloading and writes a separate outcome receipt after landing. Filtered exports use a
+  separate prefix. The dbt model `ops_archive_hours` reconciles receipts with bronze file paths.
+  It bridges missed production schedules from the first audited production run and only expects
+  explicitly requested hours for manual backfills. Existing bronze files also count as loaded. Auto Loader tracks processed files, so no file is loaded
   twice. Enrichment runs at most once per UTC day, so a rerun never spends API quota twice.
   Events that GH Archive itself repeats are caught by a dbt `unique` test instead.
 - **Explicit bronze schema with rescued data.** New or unexpected fields go to `_rescued_data`
@@ -145,8 +150,8 @@ The key choices, and the trade-offs behind them.
 - **Dashboard as code.** The AI/BI dashboard is a JSON file in the repo. Its queries use
   unqualified table names, and each target points them at its own gold schema, so the dev and
   prod dashboards come from one definition.
-- **Freshness monitoring.** `dbt source freshness` warns after 36 hours without new data and fails
-  the job after 72. This catches silent upstream failures, such as GH Archive pausing publication
+- **Freshness monitoring.** `dbt source freshness` warns when the newest event is 36 hours old and fails
+  the job after 72. A separate final dbt test flags requested hours still missing or awaiting a complete load after 36 hours. This catches silent upstream failures, such as GH Archive pausing publication
   or an ingestion task failing several nights in a row.
 
 ## The data

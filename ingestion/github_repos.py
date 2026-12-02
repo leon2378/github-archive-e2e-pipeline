@@ -24,7 +24,6 @@ import argparse
 import gzip
 import logging
 import os
-import re
 import tempfile
 import time
 from collections import Counter
@@ -37,13 +36,13 @@ import httpx
 import orjson
 
 from .sinks import LocalSink, Sink, VolumeSink
+from .warehouse import DEFAULT_WAREHOUSE, query_table
 
 log = logging.getLogger("github_repos")
 
 API_URL = "https://api.github.com"
 DEFAULT_VOLUME_PATH = "/Volumes/workspace/gharchive_dev/landing"
 DEFAULT_QUEUE_TABLE = "workspace.gharchive_dev_gold.ops_repo_enrichment_queue"
-DEFAULT_WAREHOUSE = "Serverless Starter Warehouse"
 STATUS_NAMES = {200: "ok", 304: "not_modified", 403: "blocked", 404: "not_found", 451: "blocked"}
 
 
@@ -74,32 +73,10 @@ def read_queue_file(path: Path, limit: int) -> list[QueueItem]:
 
 def read_queue_table(table: str, limit: int, warehouse: str) -> list[QueueItem] | None:
     """Read the top of the queue table through a SQL warehouse. None if the table doesn't exist."""
-    from databricks.sdk import WorkspaceClient
-    from databricks.sdk.service.sql import StatementState
-
-    if not re.fullmatch(r"[\w`]+(\.[\w`]+){0,2}", table):
-        raise SystemExit(f"Not a valid table name: {table!r}")
-
-    w = WorkspaceClient()
-    warehouse_id = os.environ.get("DATABRICKS_WAREHOUSE_ID") or next(
-        (wh.id for wh in w.warehouses.list() if wh.name == warehouse), None
-    )
-    if warehouse_id is None:
-        raise SystemExit(f"SQL warehouse {warehouse!r} not found")
-
-    sql = f"select repo_id, repo_name, etag from {table} order by priority limit {int(limit)}"
-    resp = w.statement_execution.execute_statement(
-        warehouse_id=warehouse_id, statement=sql, wait_timeout="50s"
-    )
-    while resp.status.state in (StatementState.PENDING, StatementState.RUNNING):
-        time.sleep(2)
-        resp = w.statement_execution.get_statement(resp.statement_id)
-    if resp.status.state != StatementState.SUCCEEDED:
-        message = resp.status.error.message if resp.status.error else str(resp.status.state)
-        if "TABLE_OR_VIEW_NOT_FOUND" in message:
-            return None
-        raise RuntimeError(f"Queue query failed: {message}")
-    rows = (resp.result and resp.result.data_array) or []
+    sql = f"select repo_id, repo_name, etag from {{table}} order by priority limit {int(limit)}"
+    rows = query_table(table, sql, warehouse)
+    if rows is None:
+        return None
     return [QueueItem(int(repo_id), name, etag or None) for repo_id, name, etag in rows]
 
 

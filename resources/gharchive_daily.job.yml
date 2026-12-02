@@ -29,6 +29,10 @@ resources:
               - ${resources.volumes.landing.volume_path}
               - --lookback-hours
               - "${var.ingest_lookback_hours}"
+              - --repair-table
+              - ${var.catalog}.${resources.schemas.gharchive.name}_gold.ops_archive_hours
+              - --repair-limit
+              - "${var.archive_repair_hours}"
 
         - task_key: enrich_repos
           environment_key: ingestion
@@ -63,9 +67,10 @@ resources:
             profiles_directory: dbt_profiles/
             commands:
               - "dbt deps --target=${bundle.target}"
-              - 'dbt build --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
+              - 'dbt build --exclude tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
               # Fails the run if no new data has arrived, e.g. GH Archive stopped publishing.
               - 'dbt source freshness --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
+              - 'dbt test --select tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
 
       environments:
         - environment_key: ingestion
