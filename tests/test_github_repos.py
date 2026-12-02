@@ -174,6 +174,18 @@ def test_stops_early_when_quota_runs_low():
     assert len(records) == 3 and counts["stopped_low_quota"] == 1
 
 
+def test_unsuccessful_response_also_honors_quota_reserve():
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(400, headers={"x-ratelimit-remaining": "25"})
+
+    records, counts = gr.run([QueueItem(1, "o/first"), QueueItem(2, "o/next")], client_for(handler))
+    assert calls == ["/repos/o/first"]
+    assert records == [] and counts == {"error": 1, "stopped_low_quota": 1}
+
+
 def test_max_requests_caps_quota_spend():
     records, counts = gr.run(
         [QueueItem(i, f"octo/r{i}") for i in range(5)],
@@ -221,7 +233,9 @@ def test_enrichment_runs_once_per_day_unless_forced(tmp_path: Path, monkeypatch)
     queue.write_bytes(b'{"repo_id": 1, "repo_name": "octo/hello"}\n')
     today_dir = tmp_path / "out" / "repos" / f"{datetime.now(UTC):%Y-%m-%d}"
     today_dir.mkdir(parents=True)
-    (today_dir / "repos-earlier-run.json.gz").write_bytes(b"landed by the first run")
+    gr.write_ndjson_gz(
+        [{"repo_id": 1, "http_status": 200}], today_dir / "repos-earlier-run.json.gz"
+    )
 
     clients = []
     real_make_client = gr.make_client
@@ -242,3 +256,40 @@ def test_enrichment_runs_once_per_day_unless_forced(tmp_path: Path, monkeypatch)
     assert gr.main([*args, "--force"]) == 0
     assert len(clients) == 1
     assert len(list(today_dir.iterdir())) == 2
+
+
+def test_same_day_repair_only_fetches_unfinished_repos(tmp_path, monkeypatch):
+    queue = tmp_path / "queue.jsonl"
+    queue.write_bytes(
+        b'{"repo_id":1,"repo_name":"o/done"}\n'
+        b'{"repo_id":2,"repo_name":"o/transient"}\n'
+        b'{"repo_id":3,"repo_name":"o/gone"}\n'
+    )
+    calls = []
+    healthy = False
+
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/repos/o/gone":
+            return httpx.Response(404)
+        if request.url.path == "/repos/o/transient":
+            return ok(repo_json(2)) if healthy else httpx.Response(503)
+        return ok(repo_json(1))
+
+    make = gr.make_client
+    monkeypatch.setattr(gr, "make_client", lambda token: make(token, httpx.MockTransport(handler)))
+    monkeypatch.setattr(gr, "CHECKPOINT_SIZE", 1)
+    args = ["--queue-file", str(queue), "--output-dir", str(tmp_path), "--max-requests", "3"]
+    assert gr.main(args) == 1
+    assert len(list((tmp_path / "repos").rglob("*.json.gz"))) == 2
+    healthy = True
+    calls.clear()
+    assert gr.main(args) == 0
+    assert calls == ["/repos/o/transient"]
+    assert gr.main(args) == 0 and calls == ["/repos/o/transient"]
+    files = list((tmp_path / "repos").rglob("*.json.gz"))
+    assert sorted(orjson.loads(gzip.decompress(p.read_bytes()))["repo_id"] for p in files) == [
+        1,
+        2,
+        3,
+    ]

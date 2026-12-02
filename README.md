@@ -102,7 +102,10 @@ The key choices, and the trade-offs behind them.
   separate prefix. The dbt model `ops_archive_hours` reconciles receipts with bronze file paths.
   It bridges missed production schedules from the first audited production run and only expects
   explicitly requested hours for manual backfills. Existing bronze files also count as loaded. Auto Loader tracks processed files, so no file is loaded
-  twice. Enrichment runs at most once per UTC day, so a rerun never spends API quota twice.
+  twice. Enrichment consults the UTC day's landed records on each attempt and skips finished repo IDs.
+  It checkpoints every 50 queue items, preserves the remaining daily budget across repairs, and
+  retries the task once on a transient failure. A process interruption can replay the in-flight
+  batch. The `--force` option explicitly rechecks the queue.
   Events that GH Archive itself repeats are caught by a dbt `unique` test instead.
 - **Explicit bronze schema with rescued data.** New or unexpected fields go to `_rescued_data`
   instead of breaking the stream. `payload` has a different shape for each event type, so it's

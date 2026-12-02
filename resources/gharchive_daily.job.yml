@@ -36,6 +36,9 @@ resources:
 
         - task_key: enrich_repos
           environment_key: ingestion
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          retry_on_timeout: true
           timeout_seconds: 3600
           spark_python_task:
             python_file: ../src/jobs/enrich_repos.py
