@@ -375,6 +375,9 @@ window. The hourly charts, daily charts and most-active enrichment list use comp
 Rankings appear once the current seven-day window is complete. Growth appears once the previous
 seven days are complete as well. A day with three hours at the nightly cutoff cannot depress the
 weekly growth rate.
+**Today so far (UTC)** shows hourly event counts, bot share, archive status and the most recent
+loaded source hour. Pending hours have blank counts. A completed archive with zero events shows 0.
+
 
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at

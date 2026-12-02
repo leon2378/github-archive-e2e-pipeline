@@ -150,6 +150,25 @@
         "  concat(prior_hours, ' / ', expected_hours) as previous_window_hours\n",
         "from ops_reporting_window"
       ]
+    },
+    {
+      "name": "ds_today",
+      "displayName": "Activity today",
+      "queryLines": [
+        "select format_string('%02d:00', event_hour) as hour_utc, archive_status, events, bot_share_pct\n",
+        "from rpt_intraday_activity"
+      ]
+    },
+    {
+      "name": "ds_today_coverage",
+      "displayName": "Archive coverage today",
+      "queryLines": [
+        "select cast(utc_date as string) as utc_day,\n",
+        "       count_if(archive_status in ('loaded', 'empty')) as complete_hours,\n",
+        "       coalesce(cast(max(latest_loaded_hour) as string), 'Awaiting first load') as latest_loaded\n",
+        "from rpt_intraday_activity\n",
+        "group by utc_date"
+      ]
     }
   ],
   "pages": [
@@ -1380,6 +1399,255 @@
           "position": {
             "x": 0,
             "y": 38,
+            "width": 6,
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "activity_today",
+      "displayName": "Today so far (UTC)",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_today_coverage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_today_coverage",
+                  "fields": [
+                    {
+                      "name": "utc_day",
+                      "expression": "`utc_day`"
+                    },
+                    {
+                      "name": "complete_hours",
+                      "expression": "`complete_hours`"
+                    },
+                    {
+                      "name": "latest_loaded",
+                      "expression": "`latest_loaded`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "utc_day",
+                    "title": "UTC date",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "complete_hours",
+                    "title": "Complete hours",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100001,
+                    "alignContent": "right",
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "latest_loaded",
+                    "title": "Latest loaded archive (UTC)",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "alignContent": "left"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Archive coverage"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w_today_events",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_today",
+                  "fields": [
+                    {
+                      "name": "hour_utc",
+                      "expression": "`hour_utc`"
+                    },
+                    {
+                      "name": "events",
+                      "expression": "`events`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`hour_utc`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_utc",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "UTC hour"
+                },
+                "y": {
+                  "fieldName": "events",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Events"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Events by UTC hour",
+                "showDescription": true,
+                "description": "Counts use the event timestamp. Gaps indicate incomplete archive coverage."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "w_today_detail",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_today",
+                  "fields": [
+                    {
+                      "name": "hour_utc",
+                      "expression": "`hour_utc`"
+                    },
+                    {
+                      "name": "archive_status",
+                      "expression": "`archive_status`"
+                    },
+                    {
+                      "name": "events",
+                      "expression": "`events`"
+                    },
+                    {
+                      "name": "bot_share_pct",
+                      "expression": "`bot_share_pct`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`hour_utc`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "hour_utc",
+                    "title": "UTC hour",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "archive_status",
+                    "title": "Archive status",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "events",
+                    "title": "Events",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100002,
+                    "alignContent": "right",
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "bot_share_pct",
+                    "title": "Bot share (%)",
+                    "type": "float",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100003,
+                    "alignContent": "right",
+                    "numberFormat": "0.0"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Hourly archive status"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
             "width": 6,
             "height": 8
           }
