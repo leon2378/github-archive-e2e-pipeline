@@ -150,6 +150,90 @@
         "  concat(prior_hours, ' / ', expected_hours) as previous_window_hours\n",
         "from ops_reporting_window"
       ]
+    },
+    {
+      "name": "ds_today",
+      "displayName": "Activity today",
+      "queryLines": [
+        "select format_string('%02d:00', event_hour) as hour_utc, archive_status, events, bot_share_pct\n",
+        "from rpt_intraday_activity"
+      ]
+    },
+    {
+      "name": "ds_today_coverage",
+      "displayName": "Archive coverage today",
+      "queryLines": [
+        "select cast(utc_date as string) as utc_day,\n",
+        "       count_if(archive_status in ('loaded', 'empty')) as complete_hours,\n",
+        "       coalesce(cast(max(latest_loaded_hour) as string), 'Awaiting first load') as latest_loaded\n",
+        "from rpt_intraday_activity\n",
+        "group by utc_date"
+      ]
+    },
+    {
+      "name": "ds_backfill",
+      "displayName": "Archive backfill preview",
+      "queryLines": [
+        "with choice as (\n",
+        "    select coalesce(cast(:report_date as date), w.as_of_date, date_sub(c.utc_date, 1)) as report_date,\n",
+        "        cast(w.expected_hours / 24 as int) as window_days, c.utc_date\n",
+        "    from ops_reporting_window w cross join ops_utc_clock c\n",
+        "), calendar as (\n",
+        "    select report_date, window_days, explode(sequence(\n",
+        "        cast(date_sub(report_date, 2 * window_days - 1) as timestamp_ntz),\n",
+        "        cast(date_add(report_date, 1) as timestamp_ntz) - interval 1 hour,\n",
+        "        interval 1 hour\n",
+        "    )) as source_hour\n",
+        "    from choice where report_date < utc_date\n",
+        "), hours as (\n",
+        "    select c.source_hour,\n",
+        "        case when cast(c.source_hour as date) > date_sub(c.report_date, c.window_days)\n",
+        "            then 'Current' else 'Prior' end as reporting_window,\n",
+        "        case when a.state in ('loaded', 'empty') then 'Complete'\n",
+        "            when a.state = 'landed' then 'Awaiting complete load'\n",
+        "            when a.state = 'missing' then 'Missing' else 'Unaudited' end as coverage\n",
+        "    from calendar c left join ops_archive_hours a on a.source_hour = c.source_hour\n",
+        "), boundaries as (\n",
+        "    select *, case when coverage <=> lag(coverage) over (\n",
+        "        partition by reporting_window order by source_hour\n",
+        "    ) then 0 else 1 end as starts_range from hours\n",
+        "), islands as (\n",
+        "    select *, sum(starts_range) over (\n",
+        "        partition by reporting_window order by source_hour rows unbounded preceding\n",
+        "    ) as range_id from boundaries\n",
+        "), ranges as (\n",
+        "    select reporting_window, coverage, count(*) as hours,\n",
+        "        replace(substr(cast(min(source_hour) as string), 1, 13), ' ', 'T') as start_utc,\n",
+        "        replace(substr(cast(max(source_hour) + interval 1 hour as string), 1, 13), ' ', 'T') as end_utc\n",
+        "    from islands group by reporting_window, coverage, range_id\n",
+        ")\n",
+        "select *, case coverage when 'Complete' then 'No action'\n",
+        "        when 'Awaiting complete load' then 'Check pipeline load'\n",
+        "        else 'Download archive' end as action,\n",
+        "    case when coverage in ('Missing', 'Unaudited') then start_utc end as workflow_start,\n",
+        "    case when coverage in ('Missing', 'Unaudited') then end_utc end as workflow_end\n",
+        "from ranges\n",
+        "union all\n",
+        "select '—', 'Choose a past UTC date', 0L, null, null, 'Choose a completed day', null, null\n",
+        "from choice where report_date >= utc_date"
+      ],
+      "parameters": [
+        {
+          "displayName": "Reporting date (UTC)",
+          "keyword": "report_date",
+          "dataType": "DATE",
+          "defaultSelection": {
+            "values": {
+              "dataType": "DATE",
+              "values": [
+                {
+                  "value": "now-1d/d"
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   ],
   "pages": [
@@ -1382,6 +1466,431 @@
             "y": 38,
             "width": 6,
             "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "activity_today",
+      "displayName": "Today so far (UTC)",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_today_coverage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_today_coverage",
+                  "fields": [
+                    {
+                      "name": "utc_day",
+                      "expression": "`utc_day`"
+                    },
+                    {
+                      "name": "complete_hours",
+                      "expression": "`complete_hours`"
+                    },
+                    {
+                      "name": "latest_loaded",
+                      "expression": "`latest_loaded`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "utc_day",
+                    "title": "UTC date",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "complete_hours",
+                    "title": "Complete hours",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100001,
+                    "alignContent": "right",
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "latest_loaded",
+                    "title": "Latest loaded archive (UTC)",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "alignContent": "left"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Archive coverage"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w_today_events",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_today",
+                  "fields": [
+                    {
+                      "name": "hour_utc",
+                      "expression": "`hour_utc`"
+                    },
+                    {
+                      "name": "events",
+                      "expression": "`events`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`hour_utc`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_utc",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "UTC hour"
+                },
+                "y": {
+                  "fieldName": "events",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Events"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Events by UTC hour",
+                "showDescription": true,
+                "description": "Counts use the event timestamp. Gaps indicate incomplete archive coverage."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "w_today_detail",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_today",
+                  "fields": [
+                    {
+                      "name": "hour_utc",
+                      "expression": "`hour_utc`"
+                    },
+                    {
+                      "name": "archive_status",
+                      "expression": "`archive_status`"
+                    },
+                    {
+                      "name": "events",
+                      "expression": "`events`"
+                    },
+                    {
+                      "name": "bot_share_pct",
+                      "expression": "`bot_share_pct`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`hour_utc`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "hour_utc",
+                    "title": "UTC hour",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "archive_status",
+                    "title": "Archive status",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "events",
+                    "title": "Events",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100002,
+                    "alignContent": "right",
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "bot_share_pct",
+                    "title": "Bot share (%)",
+                    "type": "float",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100003,
+                    "alignContent": "right",
+                    "numberFormat": "0.0"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Hourly archive status"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "backfill",
+      "displayName": "Backfill preview",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_backfill_date",
+            "queries": [
+              {
+                "name": "date_choice",
+                "query": {
+                  "datasetName": "ds_backfill",
+                  "parameters": [
+                    {
+                      "name": "report_date",
+                      "keyword": "report_date"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-date-picker",
+              "encodings": {
+                "fields": [
+                  {
+                    "parameterName": "report_date",
+                    "queryName": "date_choice"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Reporting date (UTC)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_backfill_ranges",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_backfill",
+                  "fields": [
+                    {
+                      "name": "reporting_window",
+                      "expression": "`reporting_window`"
+                    },
+                    {
+                      "name": "coverage",
+                      "expression": "`coverage`"
+                    },
+                    {
+                      "name": "hours",
+                      "expression": "`hours`"
+                    },
+                    {
+                      "name": "start_utc",
+                      "expression": "`start_utc`"
+                    },
+                    {
+                      "name": "end_utc",
+                      "expression": "`end_utc`"
+                    },
+                    {
+                      "name": "action",
+                      "expression": "`action`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`start_utc`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "reporting_window",
+                    "title": "Window",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "coverage",
+                    "title": "Coverage",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "hours",
+                    "title": "Hours",
+                    "type": "integer",
+                    "displayAs": "number",
+                    "visible": true,
+                    "order": 100002,
+                    "alignContent": "right",
+                    "numberFormat": "0"
+                  },
+                  {
+                    "fieldName": "start_utc",
+                    "title": "Start (UTC)",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100003,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "end_utc",
+                    "title": "End (exclusive UTC)",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100004,
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "action",
+                    "title": "Action",
+                    "type": "string",
+                    "displayAs": "string",
+                    "visible": true,
+                    "order": 100005,
+                    "alignContent": "left"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Archive ranges",
+                "showDescription": true,
+                "description": "For Download archive rows, copy the start and exclusive end into Manual backfill. Landed hours already have data in the pipeline."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 9
           }
         }
       ],
