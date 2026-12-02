@@ -82,6 +82,16 @@ def slim_event(event: dict) -> dict:
     payload = event.get("payload")
     if not isinstance(payload, dict):
         payload = {}
+    slim_payload = {k: v for k, v in payload.items() if isinstance(v, SCALAR_TYPES)}
+    pr = payload.get("pull_request")
+    # Older archive records use the same 'closed' action for merged and unmerged PRs.
+    if (
+        event.get("type") == "PullRequestEvent"
+        and payload.get("action") == "closed"
+        and isinstance(pr, dict)
+        and isinstance(pr.get("merged"), bool)
+    ):
+        slim_payload["pull_request_merged"] = pr["merged"]
     return {
         "id": event.get("id"),
         "type": event.get("type"),
@@ -90,7 +100,7 @@ def slim_event(event: dict) -> dict:
         "actor": {"id": actor.get("id"), "login": actor.get("login")},
         "repo": {"id": repo.get("id"), "name": repo.get("name")},
         "org": {"id": org.get("id"), "login": org.get("login")} if org else None,
-        "payload": {k: v for k, v in payload.items() if isinstance(v, SCALAR_TYPES)},
+        "payload": slim_payload,
     }
 
 

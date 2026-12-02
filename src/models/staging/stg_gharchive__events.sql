@@ -2,7 +2,14 @@
 select
     event_id,
     event_type,
-    action,
+    case
+        when event_type = 'PullRequestEvent' and action = 'closed'
+            and coalesce(
+                get_json_object(payload_json, '$.pull_request_merged'),
+                get_json_object(payload_json, '$.pull_request.merged')
+            ) = 'true' then 'merged'
+        else action
+    end as action,
     created_at,
     event_date,
     event_hour,
