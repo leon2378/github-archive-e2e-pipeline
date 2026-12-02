@@ -106,7 +106,11 @@ The key choices, and the trade-offs behind them.
   It checkpoints every 50 queue items, preserves the remaining daily budget across repairs, and
   retries the task once on a transient failure. A process interruption can replay the in-flight
   batch. The `--force` option explicitly rechecks the queue.
-  Events that GH Archive itself repeats are caught by a dbt `unique` test instead.
+  Raw repeats stay visible in the staging uniqueness warning. The incremental
+  `int_events_by_id` table keeps the first observation of each event ID. Both activity facts
+  aggregate these canonical rows. A replay days later can advance the watermark without counting
+  another star, push or event. On upgrade the first dbt build recomputes the existing activity
+  facts, including historical dates, and removes obsolete pre-upgrade groups.
 - **Explicit bronze schema with rescued data.** New or unexpected fields go to `_rescued_data`
   instead of breaking the stream. `payload` has a different shape for each event type, so it's
   kept as JSON text and parsed in silver.
@@ -201,6 +205,7 @@ commits, and pull request merges arrive as `action = 'merged'`.
 | `silver_repo_fetches` | silver | one row per fetch attempt: outcome, ETag, metrics | streaming table with expectations |
 | `silver_repo_history` | silver | one row per repo version (SCD Type 2) | `AUTO CDC` |
 | `stg_gharchive__*` | staging | same as the silver table | dbt views |
+| `int_events_by_id` | intermediate | one row per distinct event ID | dbt incremental (merge) |
 | `int_repo_latest_fetch` | intermediate | repo: last check, ETag, availability, metrics | dbt view |
 | `dim_repo` | gold | repo (current version) | dbt table |
 | `fct_repo_daily_activity` | gold | repo × day | dbt incremental (merge) |

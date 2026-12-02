@@ -12,3 +12,25 @@ models:
         description: True when the latest check returned 200 or 304; false after a 404/403/451.
       - name: last_etag
         description: ETag from the latest 200/304 response, sent as If-None-Match next time.
+
+  - name: int_events_by_id
+    description: One canonical event per GitHub event ID. Replays advance its last-seen timestamp.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+
+unit_tests:
+  - name: replay_in_a_later_archive_file_counts_once
+    model: int_events_by_id
+    overrides:
+      macros: { is_incremental: false }
+    given:
+      - input: ref('stg_gharchive__events')
+        rows:
+          - { event_id: "one", repo_name: "o/first", _source_file: "a.gz", _ingested_at: "2026-09-20 03:00:00" }
+          - { event_id: "one", repo_name: "o/replayed", _source_file: "b.gz", _ingested_at: "2026-09-24 03:00:00" }
+          - { event_id: "two", repo_name: "o/other", _source_file: "b.gz", _ingested_at: "2026-09-24 03:00:00" }
+    expect:
+      rows:
+        - { event_id: "one", repo_name: "o/first", _last_seen_at: "2026-09-24 03:00:00" }
+        - { event_id: "two", repo_name: "o/other", _last_seen_at: "2026-09-24 03:00:00" }
