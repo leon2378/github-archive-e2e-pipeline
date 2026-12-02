@@ -27,7 +27,7 @@
     {% endcall %}
 {% endmacro %}
 
-{% macro ci_load_events(repaired=false) %}
+{% macro ci_load_events(pull_requests, repaired=false) %}
     {% set schema = ci_fixture_schema() %}
     {% call statement('fixture_events') %}
         create or replace view {{ schema }}.silver_events as
@@ -39,19 +39,34 @@
                 where id <> 24
             {% endif %}
         ),
+        -- The final three slots are raw PR fixture records processed by the real ingestion code.
+        -- They fall after the two complete reporting weeks, so star coverage stays comparable.
+        pr_events as (
+            select
+                cast(get_json_object(event_json, '$.id') as bigint) as event_slot,
+                get_json_object(event_json, '$.type') as event_type,
+                get_json_object(event_json, '$.payload') as payload_json
+            from values
+            {% for event in pull_requests %}
+                ({{ dbt.string_literal(dbt.escape_single_quotes(tojson(event))) }}){{ ',' if not loop.last }}
+            {% endfor %}
+            as raw(event_json)
+        ),
         events as (
             select *,
                 timestampadd(hour, event_slot, timestamp '2026-01-01') as created_at,
                 timestampadd(hour, source_slot, timestamp '2026-01-01') as source_hour
             from slots
         )
-        select cast(event_slot as string) as event_id, 'WatchEvent' as event_type, 'started' as action,
+        select cast(events.event_slot as string) as event_id, coalesce(pr.event_type, 'WatchEvent') as event_type,
+            coalesce(get_json_object(pr.payload_json, '$.action'), 'started') as action, pr.payload_json,
             created_at, cast(created_at as date) as event_date, hour(created_at) as event_hour,
             1L as actor_id, 'human' as actor_login, false as is_bot, 1L as repo_id,
             'demo/repo' as repo_name, 'demo' as repo_owner, 'demo' as org_login,
             concat('/events/', date_format(source_hour, 'yyyy-MM-dd-H'), '.json.gz') as _source_file,
             case when source_slot = 24 then timestamp '2026-02-01' else source_hour end as _ingested_at
         from events
+        left join pr_events as pr on events.event_slot = pr.event_slot
     {% endcall %}
     {% call statement('fixture_bronze') %}
         create or replace view {{ schema }}.bronze_events as
@@ -103,6 +118,14 @@
         select
             (select sum(total_events) from {{ schema }}.fct_repo_daily_activity) = {{ expected }}
             and (select sum(events) from {{ schema }}.fct_hourly_activity) = {{ expected }}
+            and (select count(*) from {{ schema }}.int_events_by_id
+                where (event_id in ('336', '337') and action = 'merged')
+                   or (event_id = '338' and action = 'closed')) = 3
+            and exists (
+                select 1 from {{ schema }}.fct_repo_daily_activity
+                where event_date = date '2026-01-15' and repo_id = 1
+                    and total_events = 3 and pull_requests_merged = 2
+            )
             and (select count(*) from {{ schema }}.ops_archive_hours where state = 'missing')
                 = {{ 0 if repaired else 1 }}
             and exists (

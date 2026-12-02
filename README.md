@@ -193,8 +193,11 @@ From the first repo enrichment run (Sep 26, 2026, 835 repos):
 | New repos | 20 of the top 100 trending repos are under 30 days old; #1 is 8 days old with 25K stars |
 | Repo metadata | 16 distinct licenses, 6.2 topics per repo on average, 2% with no primary language |
 
-Since GitHub's 2025 Events API changes, payloads are much thinner: pushes no longer list their
-commits, and pull request merges arrive as `action = 'merged'`.
+Since GitHub's 2025 Events API changes, pushes no longer list their commits and pull request
+merges arrive as `action = 'merged'`. Historical backfills can instead contain a `closed` action
+with `pull_request.merged = true`. Ingestion keeps that boolean alongside the original action,
+and the daily activity model counts both formats. Previously slimmed closures without the flag
+need the original archive file to distinguish a merge from an ordinary close.
 
 ## Data model
 

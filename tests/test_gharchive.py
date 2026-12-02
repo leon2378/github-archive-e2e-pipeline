@@ -99,6 +99,20 @@ def test_slim_event_without_org_or_payload():
     assert slim["payload"] == {}
 
 
+def test_slim_archive_preserves_the_historical_pr_merge_flag(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "pull_request_events.jsonl"
+    source = tmp_path / "raw.json.gz"
+    target = tmp_path / "landed.json.gz"
+    write_gz(source, fixture.read_bytes().splitlines())
+
+    assert gharchive.slim_file(source, target) == gharchive.SlimStats(events_in=3, events_out=3)
+    assert [row["payload"] for row in read_gz(target)] == [
+        {"action": "merged", "number": 10},
+        {"action": "closed", "number": 11, "pull_request_merged": True},
+        {"action": "closed", "number": 12, "pull_request_merged": False},
+    ]
+
+
 def test_slim_file_filters_event_types_and_skips_bad_lines(tmp_path):
     src, dst = tmp_path / "raw.json.gz", tmp_path / "slim.json.gz"
     write_gz(

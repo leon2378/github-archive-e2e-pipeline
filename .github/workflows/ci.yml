@@ -59,7 +59,7 @@ jobs:
           if git cat-file -e "$BASE_SHA^{commit}" &&
              git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- src/models src/macros src/tests \
                src/gharchive_etl dbt_profiles dbt_project.yml packages.yml package-lock.yml \
-               requirements-dbt.txt .github/workflows/ci.yml; then
+               ingestion/gharchive.py tests/fixtures/pull_request_events.jsonl requirements-dbt.txt .github/workflows/ci.yml; then
             changed=false
           fi
           echo "sql=$changed" >> "$GITHUB_OUTPUT"
@@ -91,13 +91,23 @@ jobs:
         env:
           DBT_ACCESS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: |
+          pr_args=$(python - <<'PY'
+          import json
+          from pathlib import Path
+          from ingestion.gharchive import slim_event
+
+          fixture = Path("tests/fixtures/pull_request_events.jsonl")
+          with fixture.open(encoding="utf-8") as rows:
+              print(json.dumps({"pull_requests": [slim_event(json.loads(row)) for row in rows]}))
+          PY
+          )
           dbt run-operation ci_load_repos --target ci
-          dbt run-operation ci_load_events --target ci
+          dbt run-operation ci_load_events --target ci --args "$pr_args"
           dbt run-operation ci_load_legacy_facts --target ci
           dbt run --select +int_events_by_id --target ci
           dbt build --exclude tag:archive_health --target ci
           dbt run-operation ci_assert_activity --target ci
-          dbt run-operation ci_load_events --target ci --args '{repaired: true}'
+          dbt run-operation ci_load_events --target ci --args "$(jq -c '.repaired = true' <<< "$pr_args")"
           dbt run --select int_archive_file_loads int_events_by_id fct_repo_daily_activity fct_hourly_activity \
             ops_archive_hours ops_archive_days ops_reporting_window rpt_trending_repos --target ci
           dbt test --select tag:archive_health --target ci
