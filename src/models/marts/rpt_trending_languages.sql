@@ -10,7 +10,7 @@ with daily as (
 ),
 
 as_of as (
-    select max(event_date) as as_of_date from daily
+    select as_of_date from {{ ref('ops_reporting_window') }} where current_complete
 ),
 
 window_stars as (
@@ -20,6 +20,7 @@ window_stars as (
     from daily
     cross join as_of
     where daily.event_date > date_sub(as_of.as_of_date, {{ window_days }})
+      and daily.event_date <= as_of.as_of_date
     group by daily.repo_id
     having sum(daily.stars) > 0
 ),

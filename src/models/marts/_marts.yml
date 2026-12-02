@@ -93,7 +93,7 @@ models:
               config:
                 severity: warn
       - name: star_growth_pct
-        description: Percent change in stars vs the prior window; null if the prior window had none.
+        description: Percent change when the prior window is complete and has a nonzero baseline.
       - name: is_new_repo
         description: Created within var new_repo_days of the as-of date; null if not enriched yet.
 
@@ -119,6 +119,9 @@ unit_tests:
         trending_top_n: 10
         new_repo_days: 30
     given:
+      - input: ref('ops_reporting_window')
+        rows:
+          - { as_of_date: "2026-09-20", current_complete: true, prior_complete: true }
       - input: ref('fct_repo_daily_activity')
         rows:
           # as_of_date = 2026-09-20: window is 09-14..09-20, prior window 09-07..09-13
@@ -129,6 +132,7 @@ unit_tests:
           - { event_date: "2026-09-19", repo_id: 3, repo_name: "c/brand-new", stars: 30, forks: 1 }
           - { event_date: "2026-09-12", repo_id: 4, repo_name: "d/cooling", stars: 99, forks: 0 }
           - { event_date: "2026-09-01", repo_id: 5, repo_name: "e/ancient", stars: 500, forks: 0 }
+          - { event_date: "2026-09-21", repo_id: 6, repo_name: "f/partial", stars: 999, forks: 0 }
       - input: ref('dim_repo')
         rows:
           - { repo_id: 1, full_name: "a/rising", language: "Rust", repo_created_at: "2026-09-10 00:00:00", stargazers_count: 5000 }
@@ -187,6 +191,9 @@ unit_tests:
       vars:
         trending_window_days: 7
     given:
+      - input: ref('ops_reporting_window')
+        rows:
+          - { as_of_date: "2026-09-20", current_complete: true }
       - input: ref('fct_repo_daily_activity')
         rows:
           - { event_date: "2026-09-20", repo_id: 1, stars: 50 }

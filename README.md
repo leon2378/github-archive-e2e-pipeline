@@ -282,8 +282,10 @@ databricks bundle deploy -t dev
 databricks bundle run gharchive_daily -t dev
 ```
 
-On a fresh workspace, run the job twice: the first run builds the enrichment queue, and the
-second enriches the repos in it.
+The enrichment queue needs one complete UTC day of input. For a fresh dev workspace, set
+`BUNDLE_VAR_ingest_lookback_hours=48` for the initial job runs if quota permits, or backfill a
+complete day into the dev landing volume. The first complete day builds the most-active queue,
+and the next job processes it. The default three-hour dev run is an ingestion smoke test.
 
 Want to see the ingestion without Databricks? Write to a local folder instead:
 `python -m ingestion.gharchive --start 2026-09-01T00 --end 2026-09-01T01 --output-dir data`
@@ -318,8 +320,11 @@ and job. Find it under **Dashboards** as `[dev] GitHub Activity Insights` or
 - events per day (human vs bot) and pull requests opened vs merged per day
 - the repos merging the most PRs, with how automated each one is
 
-The hourly and daily charts use complete UTC days only (all 24 hours loaded), so a partial
-latest day doesn't inflate its hours or show a false drop.
+The dashboard shows the latest complete UTC date and the observed source hours in each trending
+window. The hourly charts, daily charts and most-active enrichment list use complete archive days.
+Rankings appear once the current seven-day window is complete. Growth appears once the previous
+seven days are complete as well. A day with three hours at the nightly cutoff cannot depress the
+weekly growth rate.
 
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at

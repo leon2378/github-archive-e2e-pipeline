@@ -1,6 +1,15 @@
 version: 2
 
 models:
+  - name: ops_archive_hours
+    description: A UTC source hour and its status from planning through the bronze load.
+    columns:
+      - name: source_hour
+        data_tests: [unique, not_null]
+  - name: ops_archive_days
+    description: Number of accounted-for source files per UTC calendar day.
+  - name: ops_reporting_window
+    description: Latest complete UTC date and coverage of both trending windows.
   - name: ops_repo_enrichment_queue
     description: >
       Prioritised list of repos for the next GitHub API enrichment run. Read by
@@ -24,6 +33,21 @@ models:
         description: ETag from the last 200/304 response, sent as If-None-Match (null if unknown).
 
 unit_tests:
+  - name: window_ignores_today_and_detects_a_gap_in_the_previous_period
+    model: ops_reporting_window
+    overrides:
+      vars: { trending_window_days: 2 }
+    given:
+      - input: ref('ops_archive_days')
+        rows:
+          - { source_date: "2026-09-18", complete_hours: 24 }
+          - { source_date: "2026-09-19", complete_hours: 23 }
+          - { source_date: "2026-09-20", complete_hours: 24 }
+          - { source_date: "2026-09-21", complete_hours: 24 }
+          - { source_date: "2026-09-22", complete_hours: 3 }
+    expect:
+      rows:
+        - { as_of_date: "2026-09-21", current_hours: 48, prior_hours: 47, expected_hours: 48, current_complete: true, prior_complete: false }
   - name: queue_prioritises_dedupes_skips_unavailable_and_refreshes_stale_repos
     description: >
       Trending first, then the most active (by humans, latest day only, bots skipped, capped),
@@ -39,11 +63,15 @@ unit_tests:
     given:
       - input: ref('fct_repo_daily_activity')
         rows:
+          - { event_date: "2026-09-26", repo_id: 99, repo_name: "x/partial", unique_human_actors: 1000, total_events: 2000 }
           - { event_date: "2026-09-25", repo_id: 10, repo_name: "a/trend", unique_human_actors: 50, total_events: 100 }
           - { event_date: "2026-09-25", repo_id: 20, repo_name: "b/busy", unique_human_actors: 40, total_events: 500 }
           - { event_date: "2026-09-25", repo_id: 30, repo_name: "c/quiet", unique_human_actors: 5, total_events: 9 }
           - { event_date: "2026-09-25", repo_id: 40, repo_name: "d/bots", unique_human_actors: 0, total_events: 999 }
           - { event_date: "2026-09-20", repo_id: 50, repo_name: "e/old", unique_human_actors: 999, total_events: 999 }
+      - input: ref('ops_reporting_window')
+        rows:
+          - { as_of_date: "2026-09-25" }
       - input: ref('rpt_trending_repos')
         rows:
           - { trending_rank: 1, repo_id: 10, repo_name: "a/trend" }
