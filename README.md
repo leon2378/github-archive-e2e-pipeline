@@ -388,6 +388,11 @@ with the previous UTC date when a complete snapshot exists. Days in the top 20 c
 trending repos still waiting for metadata. Usage follows the ingestion receipt directory, including
 runs crossing midnight. Transient HTTP retries have no receipt and are outside this count.
 
+To open **Repo drill-down**, right-click a repository bar on **Overview** and choose **Drill to →
+Repo drill-down**, or pick a repository on the page. The timeline shows stars, forks, pull requests
+and bot share for the 30 UTC dates ending on the report, plus recorded name, owner and language changes
+across the available metadata history. Repository IDs connect activity across renames and transfers.
+
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at
 the right gold schema for each target. To change it, edit the dev dashboard in the UI, then pull

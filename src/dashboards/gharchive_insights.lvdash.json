@@ -19,16 +19,11 @@
       "displayName": "Trending repos",
       "queryLines": [
         "select\n",
-        "  concat(lpad(cast(trending_rank as string), 2, '0'), '. ', repo_name) as repo,\n",
-        "  trending_rank,\n",
-        "  repo_name,\n",
-        "  stars_in_window,\n",
-        "  stars_prior_window,\n",
-        "  star_growth_pct,\n",
-        "  forks_in_window,\n",
-        "  coalesce(language, 'Not enriched yet') as language\n",
-        "from rpt_trending_repos\n",
-        "where trending_rank <= 20"
+        "    concat(lpad(cast(trending_rank as string), 2, '0'), '. ', repo_name) as repo,\n",
+        "    as_of_date, trending_rank, repo_id, repo_name, coalesce(language, 'Not enriched yet') as language,\n",
+        "    stars_in_window, stars_prior_window, star_growth_pct, forks_in_window,\n",
+        "    detail_date, complete_hours, daily_stars, daily_forks, prs_opened, prs_merged, bot_share_pct, attribute_changes\n",
+        "from rpt_repo_drilldown"
       ]
     },
     {
@@ -687,8 +682,8 @@
                       "expression": "`language`"
                     },
                     {
-                      "name": "sum(stars_in_window)",
-                      "expression": "SUM(`stars_in_window`)"
+                      "name": "max(stars_in_window)",
+                      "expression": "MAX(`stars_in_window`)"
                     }
                   ],
                   "disaggregated": false
@@ -700,7 +695,7 @@
               "widgetType": "bar",
               "encodings": {
                 "x": {
-                  "fieldName": "sum(stars_in_window)",
+                  "fieldName": "max(stars_in_window)",
                   "displayName": "Stars",
                   "scale": {
                     "type": "quantitative"
@@ -734,7 +729,7 @@
                 "showTitle": true,
                 "title": "Top 20 trending repos, by language",
                 "showDescription": true,
-                "description": "Most stars in the latest 7 days, ties broken by forks"
+                "description": "Most stars in the latest 7 days, ties broken by forks. Right-click a bar and choose Drill to → Repo drill-down."
               }
             }
           },
@@ -2461,6 +2456,357 @@
             "y": 3,
             "width": 6,
             "height": 8
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "repo_detail",
+      "displayName": "Repo drill-down",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_repo_pick",
+            "queries": [
+              {
+                "name": "repo_values",
+                "query": {
+                  "datasetName": "ds_trending",
+                  "fields": [
+                    {
+                      "name": "repo",
+                      "expression": "`repo`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "repo",
+                    "queryName": "repo_values"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Trending repository"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_repo_summary",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_trending",
+                  "fields": [
+                    {
+                      "name": "repo",
+                      "expression": "`repo`"
+                    },
+                    {
+                      "name": "as_of_date",
+                      "expression": "`as_of_date`"
+                    },
+                    {
+                      "name": "language",
+                      "expression": "`language`"
+                    },
+                    {
+                      "name": "stars_in_window",
+                      "expression": "MAX(`stars_in_window`)"
+                    },
+                    {
+                      "name": "forks_in_window",
+                      "expression": "MAX(`forks_in_window`)"
+                    },
+                    {
+                      "name": "star_growth_pct",
+                      "expression": "MAX(`star_growth_pct`)"
+                    }
+                  ],
+                  "disaggregated": false,
+                  "orders": [
+                    {
+                      "expression": "`repo`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "repo",
+                    "title": "Repository",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "as_of_date",
+                    "title": "Reporting date",
+                    "type": "date",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "language",
+                    "title": "Language",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "stars_in_window",
+                    "title": "Stars",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "forks_in_window",
+                    "title": "Forks",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "star_growth_pct",
+                    "title": "Star growth (%)",
+                    "type": "float",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0.0"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Current ranking window"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "w_repo_timeline",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_trending",
+                  "fields": [
+                    {
+                      "name": "detail_date",
+                      "expression": "`detail_date`"
+                    },
+                    {
+                      "name": "repo_name",
+                      "expression": "`repo_name`"
+                    },
+                    {
+                      "name": "complete_hours",
+                      "expression": "`complete_hours`"
+                    },
+                    {
+                      "name": "daily_stars",
+                      "expression": "`daily_stars`"
+                    },
+                    {
+                      "name": "daily_forks",
+                      "expression": "`daily_forks`"
+                    },
+                    {
+                      "name": "prs_opened",
+                      "expression": "`prs_opened`"
+                    },
+                    {
+                      "name": "prs_merged",
+                      "expression": "`prs_merged`"
+                    },
+                    {
+                      "name": "bot_share_pct",
+                      "expression": "`bot_share_pct`"
+                    },
+                    {
+                      "name": "attribute_changes",
+                      "expression": "`attribute_changes`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`detail_date`",
+                      "direction": "DESC"
+                    },
+                    {
+                      "expression": "`repo_name`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "detail_date",
+                    "title": "UTC date",
+                    "type": "date",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "repo_name",
+                    "title": "Ranked repository",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "complete_hours",
+                    "title": "Hours / 24",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "daily_stars",
+                    "title": "Stars",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "daily_forks",
+                    "title": "Forks",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "prs_opened",
+                    "title": "PRs opened",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "prs_merged",
+                    "title": "PRs merged",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100006,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "bot_share_pct",
+                    "title": "Bot share (%)",
+                    "type": "float",
+                    "visible": true,
+                    "order": 100007,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0.0"
+                  },
+                  {
+                    "fieldName": "attribute_changes",
+                    "title": "Recorded changes",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100008,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Daily activity and metadata changes",
+                "showDescription": true,
+                "description": "Activity covers the 30 UTC dates ending on the reporting date. Metrics appear for complete days. Earlier metadata changes retain their observation date."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 6,
+            "height": 10
           }
         }
       ],

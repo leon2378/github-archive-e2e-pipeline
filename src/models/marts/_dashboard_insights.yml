@@ -29,6 +29,13 @@ models:
   - name: rpt_enrichment_budget
     description: The configured UTC day budget, recorded usage, unchanged responses and current metadata backlog.
 
+  - name: rpt_repo_drilldown
+    description: Daily activity and recorded metadata changes for each current top-20 repository.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [repo_id, detail_date]
+
 unit_tests:
   - name: metadata_backlog_distinguishes_queued_and_unavailable_repos
     model: rpt_enrichment_backlog

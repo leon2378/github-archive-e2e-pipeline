@@ -109,13 +109,17 @@
     {% endcall %}
     {% call statement('fixture_history') %}
         create view {{ schema }}.silver_repo_history as
-        select 1L as repo_id, 'demo/repo' as full_name, 'demo' as owner_login, 'User' as owner_type,
-            'Fixture repo' as description, cast(null as string) as homepage, 'Python' as language,
+        select 1L as repo_id, full_name, owner_login, 'User' as owner_type,
+            'Fixture repo' as description, cast(null as string) as homepage, language,
             array('test') as topics, 'MIT' as license_spdx_id, false as is_fork,
-            cast(null as string) as parent_full_name, false as is_archived, false as is_disabled,
+            cast(null as string) as parent_full_name, is_archived, false as is_disabled,
             false as is_template, 'public' as visibility, 'main' as default_branch,
-            timestamp '2020-01-01' as repo_created_at, timestamp '2026-01-14' as __START_AT,
-            cast(null as timestamp) as __END_AT
+            timestamp '2020-01-01' as repo_created_at, valid_from as __START_AT, valid_to as __END_AT
+        from values
+            ('first/repo', 'first', null, false, timestamp '2025-12-01', timestamp '2026-01-07'),
+            ('first/repo', 'first', null, true, timestamp '2026-01-07', timestamp '2026-01-14'),
+            ('demo/repo', 'demo', 'Python', false, timestamp '2026-01-14', cast(null as timestamp))
+            as versions(full_name, owner_login, language, is_archived, valid_from, valid_to)
     {% endcall %}
 {% endmacro %}
 
