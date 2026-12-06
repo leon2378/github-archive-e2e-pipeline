@@ -234,6 +234,31 @@
           }
         }
       ]
+    },
+    {
+      "name": "ds_rank_history",
+      "displayName": "Daily ranking history",
+      "queryLines": [
+        "select as_of_date, repo_id, repo_name, trending_rank, previous_rank, places_climbed,\n",
+        "    case when entered_top_20 then 'New to top 20'\n",
+        "         when entered_top_20 is false then 'Returning'\n",
+        "         else 'No prior snapshot' end as entry_status,\n",
+        "    days_in_top_20, stars_in_window, forks_in_window\n",
+        "from rpt_repo_rank_history\n",
+        "where trending_rank <= 20"
+      ]
+    },
+    {
+      "name": "ds_climbers",
+      "displayName": "Biggest climbers",
+      "queryLines": [
+        "select h.as_of_date, h.repo_name, h.previous_rank, h.trending_rank, h.places_climbed\n",
+        "from rpt_repo_rank_history h\n",
+        "inner join ops_reporting_window w on w.as_of_date = h.as_of_date and w.current_complete\n",
+        "where h.places_climbed > 0\n",
+        "order by h.places_climbed desc, h.trending_rank\n",
+        "limit 20"
+      ]
     }
   ],
   "pages": [
@@ -1889,6 +1914,278 @@
           "position": {
             "x": 0,
             "y": 2,
+            "width": 6,
+            "height": 9
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "ranking_history",
+      "displayName": "Ranking history",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_climbers",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_climbers",
+                  "fields": [
+                    {
+                      "name": "as_of_date",
+                      "expression": "`as_of_date`"
+                    },
+                    {
+                      "name": "repo_name",
+                      "expression": "`repo_name`"
+                    },
+                    {
+                      "name": "previous_rank",
+                      "expression": "`previous_rank`"
+                    },
+                    {
+                      "name": "trending_rank",
+                      "expression": "`trending_rank`"
+                    },
+                    {
+                      "name": "places_climbed",
+                      "expression": "`places_climbed`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`places_climbed`",
+                      "direction": "DESC"
+                    },
+                    {
+                      "expression": "`trending_rank`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "as_of_date",
+                    "title": "Reporting date",
+                    "type": "date",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "repo_name",
+                    "title": "Repository",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "previous_rank",
+                    "title": "Prior rank",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "trending_rank",
+                    "title": "Current rank",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "places_climbed",
+                    "title": "Places gained",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Biggest climbers on the latest reporting date"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "w_rank_history",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_rank_history",
+                  "fields": [
+                    {
+                      "name": "as_of_date",
+                      "expression": "`as_of_date`"
+                    },
+                    {
+                      "name": "trending_rank",
+                      "expression": "`trending_rank`"
+                    },
+                    {
+                      "name": "repo_name",
+                      "expression": "`repo_name`"
+                    },
+                    {
+                      "name": "entry_status",
+                      "expression": "`entry_status`"
+                    },
+                    {
+                      "name": "places_climbed",
+                      "expression": "`places_climbed`"
+                    },
+                    {
+                      "name": "days_in_top_20",
+                      "expression": "`days_in_top_20`"
+                    },
+                    {
+                      "name": "stars_in_window",
+                      "expression": "`stars_in_window`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`as_of_date`",
+                      "direction": "DESC"
+                    },
+                    {
+                      "expression": "`trending_rank`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "as_of_date",
+                    "title": "Reporting date",
+                    "type": "date",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "trending_rank",
+                    "title": "Rank",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "repo_name",
+                    "title": "Repository",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "entry_status",
+                    "title": "Top 20 entry",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "places_climbed",
+                    "title": "Places gained",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "days_in_top_20",
+                    "title": "Days in top 20",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "stars_in_window",
+                    "title": "Window stars",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100006,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Top 20 by reporting date",
+                "showDescription": true,
+                "description": "Movement compares adjacent observed UTC dates. Days in the top 20 count from the first saved snapshot."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
             "width": 6,
             "height": 9
           }

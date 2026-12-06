@@ -49,6 +49,20 @@ def main(phase):
     assert gaps == expected, rows
     assert all(int(r["hours"]) == 168 for r in rows if r["reporting_window"] == "Current")
 
+    history = run_dataset(client, datasets["ds_rank_history"], [])
+    dates = {r["as_of_date"]: r for r in history}
+    assert all(r["repo_id"] == "1" for r in history), history
+    assert len(history) == len(dates), history
+    latest = dates["2026-01-14"]
+    climbers = run_dataset(client, datasets["ds_climbers"], [])
+    if phase == "initial":
+        assert len(dates) == 1 and latest["entry_status"] == "No prior snapshot", history
+        assert not climbers and latest["places_climbed"] is None, latest
+    else:
+        assert set(dates) == {"2026-01-11", "2026-01-14"}, history
+        assert latest["entry_status"] == "New to top 20" and latest["days_in_top_20"] == "2", latest
+        assert len(climbers) == 1 and climbers[0]["places_climbed"] == "20", climbers
+
 
 if __name__ == "__main__":
     main(sys.argv[1])

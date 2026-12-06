@@ -380,6 +380,10 @@ loaded source hour. Pending hours have blank counts. A completed archive with ze
 
 **Backfill preview** groups both comparison windows into contiguous UTC ranges for a selected date. Copy the start and exclusive end of a missing or unaudited range into **Manual backfill**. Landed ranges point to pipeline processing.
 
+**Ranking history** records the ranking on each reporting date the job observes. A rerun replaces
+that date’s membership and preserves earlier snapshots. Movement and new top-20 entries compare
+with the previous UTC date when a complete snapshot exists. Days in the top 20 count observed dates.
+
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at
 the right gold schema for each target. To change it, edit the dev dashboard in the UI, then pull

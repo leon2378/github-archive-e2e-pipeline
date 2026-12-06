@@ -7,6 +7,19 @@ models:
       - name: event_hour
         data_tests: [unique, not_null]
 
+  - name: int_daily_ranking_snapshots
+    description: The observed ranking for each reporting date, replaced as a whole on a same-date rerun.
+    columns:
+      - name: as_of_date
+        data_tests: [unique, not_null]
+
+  - name: rpt_repo_rank_history
+    description: One row per ranked repository per observed date, with day-over-day movement.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [as_of_date, repo_id]
+
 unit_tests:
   - name: today_separates_pending_partial_and_empty_archives
     model: rpt_intraday_activity

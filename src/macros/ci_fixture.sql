@@ -111,6 +111,27 @@
     {% endcall %}
 {% endmacro %}
 
+{% macro ci_seed_rank_history() %}
+    {% set schema = ci_fixture_schema() %}
+    -- Two observed dates with a gap, plus a member that must disappear on the next same-date build.
+    {% call statement('seed_older_rankings') %}
+        insert into {{ schema }}.int_daily_ranking_snapshots
+        select day, true, array(named_struct(
+            'trending_rank', position, 'repo_id', 1L, 'repo_name', 'old/repo',
+            'stars_in_window', 3L, 'forks_in_window', 0L
+        ))
+        from values (date '2026-01-11', 2), (date '2026-01-13', 21) as fixture(day, position)
+    {% endcall %}
+    {% call statement('seed_stale_member') %}
+        update {{ schema }}.int_daily_ranking_snapshots
+        set rankings = array(named_struct(
+            'trending_rank', 1, 'repo_id', 999L, 'repo_name', 'stale/repo',
+            'stars_in_window', 3L, 'forks_in_window', 0L
+        ))
+        where as_of_date = date '2026-01-14'
+    {% endcall %}
+{% endmacro %}
+
 {% macro ci_assert_activity(repaired=false) %}
     {% set schema = ci_fixture_schema() %}
     {% set expected = 339 if repaired else 338 %}
