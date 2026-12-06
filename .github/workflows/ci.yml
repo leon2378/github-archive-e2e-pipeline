@@ -57,7 +57,7 @@ jobs:
         run: |
           changed=true
           if git cat-file -e "$BASE_SHA^{commit}" &&
-             git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- src/models src/macros src/tests \
+             git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- src/models src/macros src/tests src/dashboards tests/verify_dashboard.py \
                src/gharchive_etl dbt_profiles dbt_project.yml packages.yml package-lock.yml \
                ingestion/gharchive.py tests/fixtures/pull_request_events.jsonl requirements-dbt.txt .github/workflows/ci.yml; then
             changed=false
@@ -107,11 +107,14 @@ jobs:
           dbt run --select +int_events_by_id --target ci
           dbt build --exclude tag:archive_health --target ci
           dbt run-operation ci_assert_activity --target ci
+          python tests/verify_dashboard.py initial
+          dbt run-operation ci_seed_rank_history --target ci
           dbt run-operation ci_load_events --target ci --args "$(jq -c '.repaired = true' <<< "$pr_args")"
           dbt run --select int_archive_file_loads int_events_by_id fct_repo_daily_activity fct_hourly_activity \
-            ops_archive_hours ops_archive_days ops_reporting_window rpt_trending_repos --target ci
+            ops_archive_hours ops_archive_days ops_reporting_window rpt_trending_repos int_daily_ranking_snapshots --target ci
           dbt test --select tag:archive_health --target ci
           dbt run-operation ci_assert_activity --target ci --args '{repaired: true}'
+          python tests/verify_dashboard.py repaired
       - name: Remove this run's dev schema
         if: always() && steps.create_schema.outcome == 'success'
         env:

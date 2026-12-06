@@ -91,6 +91,14 @@
 
 {% macro ci_load_repos() %}
     {% set schema = ci_fixture_schema() %}
+    {% call statement('fixture_repo_receipts') %}
+        create view {{ schema }}.bronze_repos as
+        select http_status, concat('/landing/repos/', cast(date_add(date '1970-01-01',
+            cast(floor(unix_timestamp() / 86400) as int) + day_offset) as string),
+            '/repos-batch.json.gz') as _source_file
+        from values (0, 200), (0, 304), (0, 403), (0, 404), (0, 451), (0, 500), (-1, 200)
+            as checks(day_offset, http_status)
+    {% endcall %}
     {% call statement('fixture_fetches') %}
         create view {{ schema }}.silver_repo_fetches as
         select 1L as repo_id, 1L as queued_repo_id, 'demo/repo' as requested_name,
@@ -101,13 +109,38 @@
     {% endcall %}
     {% call statement('fixture_history') %}
         create view {{ schema }}.silver_repo_history as
-        select 1L as repo_id, 'demo/repo' as full_name, 'demo' as owner_login, 'User' as owner_type,
-            'Fixture repo' as description, cast(null as string) as homepage, 'Python' as language,
+        select 1L as repo_id, full_name, owner_login, 'User' as owner_type,
+            'Fixture repo' as description, cast(null as string) as homepage, language,
             array('test') as topics, 'MIT' as license_spdx_id, false as is_fork,
-            cast(null as string) as parent_full_name, false as is_archived, false as is_disabled,
+            cast(null as string) as parent_full_name, is_archived, false as is_disabled,
             false as is_template, 'public' as visibility, 'main' as default_branch,
-            timestamp '2020-01-01' as repo_created_at, timestamp '2026-01-14' as __START_AT,
-            cast(null as timestamp) as __END_AT
+            timestamp '2020-01-01' as repo_created_at, valid_from as __START_AT, valid_to as __END_AT
+        from values
+            ('first/repo', 'first', null, false, timestamp '2025-12-01', timestamp '2026-01-07'),
+            ('first/repo', 'first', null, true, timestamp '2026-01-07', timestamp '2026-01-14'),
+            ('demo/repo', 'demo', 'Python', false, timestamp '2026-01-14', cast(null as timestamp))
+            as versions(full_name, owner_login, language, is_archived, valid_from, valid_to)
+    {% endcall %}
+{% endmacro %}
+
+{% macro ci_seed_rank_history() %}
+    {% set schema = ci_fixture_schema() %}
+    -- Two observed dates with a gap, plus a member that must disappear on the next same-date build.
+    {% call statement('seed_older_rankings') %}
+        insert into {{ schema }}.int_daily_ranking_snapshots
+        select day, true, array(named_struct(
+            'trending_rank', position, 'repo_id', 1L, 'repo_name', 'old/repo',
+            'stars_in_window', 3L, 'forks_in_window', 0L
+        ))
+        from values (date '2026-01-11', 2), (date '2026-01-13', 21) as fixture(day, position)
+    {% endcall %}
+    {% call statement('seed_stale_member') %}
+        update {{ schema }}.int_daily_ranking_snapshots
+        set rankings = array(named_struct(
+            'trending_rank', 1, 'repo_id', 999L, 'repo_name', 'stale/repo',
+            'stars_in_window', 3L, 'forks_in_window', 0L
+        ))
+        where as_of_date = date '2026-01-14'
     {% endcall %}
 {% endmacro %}
 

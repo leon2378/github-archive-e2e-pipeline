@@ -1,0 +1,79 @@
+version: 2
+
+models:
+  - name: rpt_intraday_activity
+    description: Elapsed UTC hours today, with canonical event counts and source-file coverage.
+    columns:
+      - name: event_hour
+        data_tests: [unique, not_null]
+
+  - name: int_daily_ranking_snapshots
+    description: The observed ranking for each reporting date, replaced as a whole on a same-date rerun.
+    columns:
+      - name: as_of_date
+        data_tests: [unique, not_null]
+
+  - name: rpt_repo_rank_history
+    description: One row per ranked repository per observed date, with day-over-day movement.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [as_of_date, repo_id]
+
+  - name: rpt_enrichment_backlog
+    description: Currently ranked repositories that have no successful metadata snapshot.
+    columns:
+      - name: repo_id
+        data_tests: [unique, not_null]
+
+  - name: rpt_enrichment_budget
+    description: The configured UTC day budget, recorded usage, unchanged responses and current metadata backlog.
+
+  - name: rpt_repo_drilldown
+    description: Daily activity and recorded metadata changes for each current top-20 repository.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [repo_id, detail_date]
+
+unit_tests:
+  - name: metadata_backlog_distinguishes_queued_and_unavailable_repos
+    model: rpt_enrichment_backlog
+    given:
+      - input: ref('rpt_trending_repos')
+        rows: [{repo_id: 1}, {repo_id: 2}, {repo_id: 3}]
+      - input: ref('dim_repo')
+        rows: [{repo_id: 1}]
+      - input: ref('ops_repo_enrichment_queue')
+        rows: [{repo_id: 1, priority: 1}, {repo_id: 2, priority: 2}]
+      - input: ref('int_repo_latest_fetch')
+        rows: [{repo_id: 3, latest_outcome: blocked}]
+    expect:
+      rows:
+        - {repo_id: 2, queue_position: 2, status: Queued}
+        - {repo_id: 3, queue_position: null, status: Blocked on last check}
+
+  - name: today_separates_pending_partial_and_empty_archives
+    model: rpt_intraday_activity
+    given:
+      - input: ref('ops_utc_clock')
+        rows:
+          - {utc_date: "2026-12-02", utc_hour: 4}
+      - input: ref('ops_archive_hours')
+        rows:
+          - {source_date: "2026-12-02", source_hour: "2026-12-02 00:00:00", state: empty}
+          - {source_date: "2026-12-02", source_hour: "2026-12-02 01:00:00", state: loaded}
+          - {source_date: "2026-12-02", source_hour: "2026-12-02 02:00:00", state: missing}
+          - {source_date: "2026-12-02", source_hour: "2026-12-02 03:00:00", state: landed}
+      - input: ref('fct_hourly_activity')
+        rows:
+          - {event_date: "2026-12-02", event_hour: 1, event_type: PushEvent, events: 2000, bot_events: 500}
+          - {event_date: "2026-12-02", event_hour: 1, event_type: WatchEvent, events: 959, bot_events: 0}
+          - {event_date: "2026-12-02", event_hour: 3, event_type: PushEvent, events: 6, bot_events: 1}
+    expect:
+      rows:
+        - {event_hour: 0, archive_status: empty, events: 0, bot_share_pct: null}
+        - {event_hour: 1, archive_status: loaded, events: 2959, bot_share_pct: 16.9}
+        - {event_hour: 2, archive_status: awaiting archive, events: null, bot_share_pct: null}
+        - {event_hour: 3, archive_status: awaiting complete load, events: null, bot_share_pct: null}
+        - {event_hour: 4, archive_status: in progress, events: null, bot_share_pct: null}

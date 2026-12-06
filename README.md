@@ -375,6 +375,23 @@ window. The hourly charts, daily charts and most-active enrichment list use comp
 Rankings appear once the current seven-day window is complete. Growth appears once the previous
 seven days are complete as well. A day with three hours at the nightly cutoff cannot depress the
 weekly growth rate.
+**Today so far (UTC)** shows hourly event counts, bot share, archive status and the most recent
+loaded source hour. Pending hours have blank counts. A completed archive with zero events shows 0.
+
+**Backfill preview** groups both comparison windows into contiguous UTC ranges for a selected date. Copy the start and exclusive end of a missing or unaudited range into **Manual backfill**. Landed ranges point to pipeline processing.
+
+**Ranking history** records the ranking on each reporting date the job observes. A rerun replaces
+that date’s membership and preserves earlier snapshots. Movement and new top-20 entries compare
+with the previous UTC date when a complete snapshot exists. Days in the top 20 count observed dates.
+
+**Enrichment budget** shows recorded requests against the UTC daily cap, free 304 responses and
+trending repos still waiting for metadata. Usage follows the ingestion receipt directory, including
+runs crossing midnight. Transient HTTP retries have no receipt and are outside this count.
+
+To open **Repo drill-down**, right-click a repository bar on **Overview** and choose **Drill to →
+Repo drill-down**, or pick a repository on the page. The timeline shows stars, forks, pull requests
+and bot share for the 30 UTC dates ending on the report, plus recorded name, owner and language changes
+across the available metadata history. Repository IDs connect activity across renames and transfers.
 
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at
