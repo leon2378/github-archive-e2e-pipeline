@@ -259,6 +259,20 @@
         "order by h.places_climbed desc, h.trending_rank\n",
         "limit 20"
       ]
+    },
+    {
+      "name": "ds_budget",
+      "displayName": "Daily enrichment budget",
+      "queryLines": [
+        "select * from rpt_enrichment_budget"
+      ]
+    },
+    {
+      "name": "ds_metadata_backlog",
+      "displayName": "Trending repositories waiting for metadata",
+      "queryLines": [
+        "select as_of_date, trending_rank, repo_name, queue_position, status from rpt_enrichment_backlog"
+      ]
     }
   ],
   "pages": [
@@ -2188,6 +2202,265 @@
             "y": 5,
             "width": 6,
             "height": 9
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "enrichment",
+      "displayName": "Enrichment budget",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_budget",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_budget",
+                  "fields": [
+                    {
+                      "name": "budget_date",
+                      "expression": "`budget_date`"
+                    },
+                    {
+                      "name": "requests_used",
+                      "expression": "`requests_used`"
+                    },
+                    {
+                      "name": "daily_limit",
+                      "expression": "`daily_limit`"
+                    },
+                    {
+                      "name": "requests_remaining",
+                      "expression": "`requests_remaining`"
+                    },
+                    {
+                      "name": "not_modified",
+                      "expression": "`not_modified`"
+                    },
+                    {
+                      "name": "trending_without_metadata",
+                      "expression": "`trending_without_metadata`"
+                    },
+                    {
+                      "name": "waiting_in_queue",
+                      "expression": "`waiting_in_queue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "budget_date",
+                    "title": "Budget date",
+                    "type": "date",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "requests_used",
+                    "title": "Recorded used",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "daily_limit",
+                    "title": "Daily cap",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "requests_remaining",
+                    "title": "Remaining",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "not_modified",
+                    "title": "304 responses",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "trending_without_metadata",
+                    "title": "Without metadata",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "waiting_in_queue",
+                    "title": "Of those, queued",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100006,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "GitHub request budget (UTC)",
+                "showDescription": true,
+                "description": "Landed fetch receipts count against the job’s daily cap. A 304 uses no budget. This is independent of GitHub’s hourly rate limit."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "w_metadata_backlog",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metadata_backlog",
+                  "fields": [
+                    {
+                      "name": "as_of_date",
+                      "expression": "`as_of_date`"
+                    },
+                    {
+                      "name": "trending_rank",
+                      "expression": "`trending_rank`"
+                    },
+                    {
+                      "name": "repo_name",
+                      "expression": "`repo_name`"
+                    },
+                    {
+                      "name": "queue_position",
+                      "expression": "`queue_position`"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`trending_rank`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "as_of_date",
+                    "title": "Reporting date",
+                    "type": "date",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "trending_rank",
+                    "title": "Rank",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "repo_name",
+                    "title": "Repository",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  },
+                  {
+                    "fieldName": "queue_position",
+                    "title": "Queue position",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "status",
+                    "title": "Last known status",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "string",
+                    "alignContent": "left"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Trending repos waiting for metadata"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 6,
+            "height": 8
           }
         }
       ],

@@ -384,6 +384,10 @@ loaded source hour. Pending hours have blank counts. A completed archive with ze
 that date’s membership and preserves earlier snapshots. Movement and new top-20 entries compare
 with the previous UTC date when a complete snapshot exists. Days in the top 20 count observed dates.
 
+**Enrichment budget** shows recorded requests against the UTC daily cap, free 304 responses and
+trending repos still waiting for metadata. Usage follows the ingestion receipt directory, including
+runs crossing midnight. Transient HTTP retries have no receipt and are outside this count.
+
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at
 the right gold schema for each target. To change it, edit the dev dashboard in the UI, then pull

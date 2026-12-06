@@ -20,7 +20,32 @@ models:
           arguments:
             combination_of_columns: [as_of_date, repo_id]
 
+  - name: rpt_enrichment_backlog
+    description: Currently ranked repositories that have no successful metadata snapshot.
+    columns:
+      - name: repo_id
+        data_tests: [unique, not_null]
+
+  - name: rpt_enrichment_budget
+    description: The configured UTC day budget, recorded usage, unchanged responses and current metadata backlog.
+
 unit_tests:
+  - name: metadata_backlog_distinguishes_queued_and_unavailable_repos
+    model: rpt_enrichment_backlog
+    given:
+      - input: ref('rpt_trending_repos')
+        rows: [{repo_id: 1}, {repo_id: 2}, {repo_id: 3}]
+      - input: ref('dim_repo')
+        rows: [{repo_id: 1}]
+      - input: ref('ops_repo_enrichment_queue')
+        rows: [{repo_id: 1, priority: 1}, {repo_id: 2, priority: 2}]
+      - input: ref('int_repo_latest_fetch')
+        rows: [{repo_id: 3, latest_outcome: blocked}]
+    expect:
+      rows:
+        - {repo_id: 2, queue_position: 2, status: Queued}
+        - {repo_id: 3, queue_position: null, status: Blocked on last check}
+
   - name: today_separates_pending_partial_and_empty_archives
     model: rpt_intraday_activity
     given:

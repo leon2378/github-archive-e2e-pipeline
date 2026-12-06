@@ -8,6 +8,8 @@ sources:
     tables:
       - name: bronze_events
         description: Landed event rows with their original archive file path.
+      - name: bronze_repos
+        description: Landed repository fetch receipts with their original UTC budget directory.
       - name: archive_hour_attempts
         description: Ingestion plans and outcomes, including submitted hours with zero rows.
       - name: silver_events

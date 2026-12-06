@@ -70,7 +70,7 @@ resources:
             profiles_directory: dbt_profiles/
             commands:
               - "dbt deps --target=${bundle.target}"
-              - 'dbt build --exclude tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
+              - 'dbt build --exclude tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}, enrich_max_requests: ${var.enrich_max_requests}}"'
               # Fails the run if no new data has arrived, e.g. GH Archive stopped publishing.
               - 'dbt source freshness --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
               - 'dbt test --select tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'

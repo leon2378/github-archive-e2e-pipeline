@@ -49,6 +49,12 @@ def main(phase):
     assert gaps == expected, rows
     assert all(int(r["hours"]) == 168 for r in rows if r["reporting_window"] == "Current")
 
+    (budget,) = run_dataset(client, datasets["ds_budget"], [])
+    assert (budget["requests_used"], budget["not_modified"]) == ("4", "1"), budget
+    assert int(budget["requests_remaining"]) == int(budget["daily_limit"]) - 4, budget
+    assert budget["trending_without_metadata"] == budget["waiting_in_queue"] == "0", budget
+    assert not run_dataset(client, datasets["ds_metadata_backlog"], [])
+
     history = run_dataset(client, datasets["ds_rank_history"], [])
     dates = {r["as_of_date"]: r for r in history}
     assert all(r["repo_id"] == "1" for r in history), history

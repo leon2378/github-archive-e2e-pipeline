@@ -26,7 +26,7 @@ variables:
     description: Hours of GH Archive each daily run looks back over (hours already landed are skipped).
     default: 48
   enrich_max_requests:
-    description: Max quota-using GitHub API calls per run (a token allows 5,000 an hour).
+    description: Daily budget for quota-consuming repository fetches, shared across resumed runs.
     default: 1500
   archive_repair_hours:
     description: Previously missed hours to retry in addition to the normal lookback.

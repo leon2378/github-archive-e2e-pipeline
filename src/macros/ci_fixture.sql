@@ -91,6 +91,14 @@
 
 {% macro ci_load_repos() %}
     {% set schema = ci_fixture_schema() %}
+    {% call statement('fixture_repo_receipts') %}
+        create view {{ schema }}.bronze_repos as
+        select http_status, concat('/landing/repos/', cast(date_add(date '1970-01-01',
+            cast(floor(unix_timestamp() / 86400) as int) + day_offset) as string),
+            '/repos-batch.json.gz') as _source_file
+        from values (0, 200), (0, 304), (0, 403), (0, 404), (0, 451), (0, 500), (-1, 200)
+            as checks(day_offset, http_status)
+    {% endcall %}
     {% call statement('fixture_fetches') %}
         create view {{ schema }}.silver_repo_fetches as
         select 1L as repo_id, 1L as queued_repo_id, 'demo/repo' as requested_name,
