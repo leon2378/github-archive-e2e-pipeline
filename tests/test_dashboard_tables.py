@@ -24,3 +24,6 @@ def test_lakeview_table_columns():
                 labels = column["booleanValues"]
                 assert isinstance(labels, list) and len(labels) == 2, context
                 assert all(isinstance(label, str) for label in labels), context
+                if column["type"] == "date":
+                    assert column["displayAs"] == "datetime", context
+                    assert column.get("dateTimeFormat") == "YYYY-MM-DD", context
