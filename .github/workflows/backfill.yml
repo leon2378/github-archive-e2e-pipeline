@@ -1,5 +1,5 @@
-name: Process the November archive backfill
-run-name: Process the 99 hours uploaded by backfill run 48283075317
+name: Refresh GitHub Activity Insights
+run-name: Refresh the published dashboard after the November backfill
 
 on:
   workflow_dispatch:
@@ -9,14 +9,23 @@ permissions:
 
 jobs:
   refresh:
-    name: Refresh the production pipeline and gold models
+    name: Refresh the published dashboard
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
       - uses: databricks/setup-cli@main
-      - name: Process files already in the production landing volume
+      - name: Refresh the published results on the dashboard warehouse
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-        run: databricks bundle run -t prod --only refresh_pipeline,dbt_build gharchive_daily
+        shell: bash
+        run: |
+          databricks jobs submit --timeout 15m -o json --json '{
+            "run_name": "Refresh GitHub Activity Insights after the November backfill",
+            "idempotency_token": "gharchive-dashboard-after-backfill-48283075317",
+            "timeout_seconds": 840,
+            "tasks": [{
+              "task_key": "refresh_dashboard",
+              "dashboard_task": {"dashboard_id": "01f1b98f39311f3a805206edd4d84e18"}
+            }]
+          }' | jq -e '{run_id, run_page_url, result: .state.result_state} | ., (.result == "SUCCESS")'
