@@ -4,7 +4,6 @@ from unittest.mock import Mock
 
 import pytest
 from databricks.sdk.service.sql import StatementResponse
-
 from verify_dashboard import verify_production
 
 
