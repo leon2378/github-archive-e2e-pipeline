@@ -2216,7 +2216,7 @@
                     "type": "date",
                     "visible": true,
                     "order": 100000,
-                    "displayAs": "string",
+                    "displayAs": "datetime",
                     "alignContent": "left",
                     "booleanValues": [
                       "false",
@@ -2234,7 +2234,8 @@
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
-                    "preserveWhitespace": false
+                    "preserveWhitespace": false,
+                    "dateTimeFormat": "YYYY-MM-DD"
                   },
                   {
                     "fieldName": "repo_name",
@@ -2427,7 +2428,7 @@
                     "type": "date",
                     "visible": true,
                     "order": 100000,
-                    "displayAs": "string",
+                    "displayAs": "datetime",
                     "alignContent": "left",
                     "booleanValues": [
                       "false",
@@ -2445,7 +2446,8 @@
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
-                    "preserveWhitespace": false
+                    "preserveWhitespace": false,
+                    "dateTimeFormat": "YYYY-MM-DD"
                   },
                   {
                     "fieldName": "trending_rank",
@@ -2690,7 +2692,7 @@
                     "type": "date",
                     "visible": true,
                     "order": 100000,
-                    "displayAs": "string",
+                    "displayAs": "datetime",
                     "alignContent": "left",
                     "booleanValues": [
                       "false",
@@ -2708,7 +2710,8 @@
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
-                    "preserveWhitespace": false
+                    "preserveWhitespace": false,
+                    "dateTimeFormat": "YYYY-MM-DD"
                   },
                   {
                     "fieldName": "requests_used",
@@ -2946,7 +2949,7 @@
                     "type": "date",
                     "visible": true,
                     "order": 100000,
-                    "displayAs": "string",
+                    "displayAs": "datetime",
                     "alignContent": "left",
                     "booleanValues": [
                       "false",
@@ -2964,7 +2967,8 @@
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
-                    "preserveWhitespace": false
+                    "preserveWhitespace": false,
+                    "dateTimeFormat": "YYYY-MM-DD"
                   },
                   {
                     "fieldName": "trending_rank",
@@ -3223,7 +3227,7 @@
                     "type": "date",
                     "visible": true,
                     "order": 100001,
-                    "displayAs": "string",
+                    "displayAs": "datetime",
                     "alignContent": "left",
                     "booleanValues": [
                       "false",
@@ -3241,7 +3245,8 @@
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
-                    "preserveWhitespace": false
+                    "preserveWhitespace": false,
+                    "dateTimeFormat": "YYYY-MM-DD"
                   },
                   {
                     "fieldName": "language",
@@ -3442,7 +3447,7 @@
                     "type": "date",
                     "visible": true,
                     "order": 100000,
-                    "displayAs": "string",
+                    "displayAs": "datetime",
                     "alignContent": "left",
                     "booleanValues": [
                       "false",
@@ -3460,7 +3465,8 @@
                     "allowHTML": false,
                     "highlightLinks": false,
                     "useMonospaceFont": false,
-                    "preserveWhitespace": false
+                    "preserveWhitespace": false,
+                    "dateTimeFormat": "YYYY-MM-DD"
                   },
                   {
                     "fieldName": "repo_name",
