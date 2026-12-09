@@ -339,6 +339,9 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
 3. Open a pull request. CI lints Python, runs pytest and parses the dbt project. SQL changes on
    trusted branches also run a dbt build in a temporary Unity Catalog schema on the starter
    warehouse. A push to `main` deploys the production bundle after the required checks pass.
+   After deployment, CI runs the Repo drill-down's saved SQL on the published dashboard's
+   warehouse against the production gold schema. A missing view or column fails the workflow.
+   An empty ranking passes because an incomplete reporting week can legitimately return zero rows.
 4. The prod job runs daily at 03:00 UTC: GH Archive ingestion, repo enrichment, the pipeline and
    dbt, in that order. It emails you if anything fails.
 5. To backfill history, open **Manual backfill** in the Actions tab, click **Run workflow**, and

@@ -1,10 +1,11 @@
-"""Execute the dashboard's saved SQL against the same isolated fixture as dbt."""
+"""Check dashboard datasets against the dbt fixture or the deployed production warehouse."""
 
 import json
 import os
 import re
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
@@ -19,25 +20,31 @@ def ci_schema():
     return schema
 
 
-def run_dataset(client, dataset, parameters):
+def run_dataset(client, dataset, parameters, *, catalog, schema, warehouse_id, row_limit=None):
     result = client.statement_execution.execute_statement(
-        catalog="workspace",
-        schema=ci_schema(),
-        warehouse_id=os.environ["DBT_WAREHOUSE_ID"],
+        catalog=catalog,
+        schema=schema,
+        warehouse_id=warehouse_id,
         statement="".join(dataset["queryLines"]),
         parameters=parameters,
+        row_limit=row_limit,
         wait_timeout="30s",
     )
     deadline = time.monotonic() + 180
     while result.status.state in (StatementState.PENDING, StatementState.RUNNING):
         if time.monotonic() > deadline:
-            raise TimeoutError(dataset["name"])
+            client.statement_execution.cancel_execution(result.statement_id)
+            raise TimeoutError(f"{dataset['name']} timed out in {catalog}.{schema}")
         time.sleep(2)
         result = client.statement_execution.get_statement(result.statement_id)
     if result.status.state != StatementState.SUCCEEDED:
-        raise RuntimeError(f"{dataset['name']} failed: {result.status.error}")
+        raise RuntimeError(
+            f"{dataset['name']} failed in {catalog}.{schema} "
+            f"(statement {result.statement_id}): {result.status.error}"
+        )
     names = [column.name for column in result.manifest.schema.columns]
-    return [dict(zip(names, row, strict=True)) for row in result.result.data_array or []]
+    data = result.result.data_array if result.result else None
+    return [dict(zip(names, row, strict=True)) for row in data or []]
 
 
 def verify_draft(client, board):
@@ -65,29 +72,78 @@ def verify_draft(client, board):
         client.lakeview.trash(draft.dashboard_id)
 
 
+def verify_production(client, resources, released_datasets):
+    dashboard_id = resources["dashboards"]["gharchive_insights"]["id"]
+    warehouse_id = client.lakeview.get_published(dashboard_id).warehouse_id
+    if not warehouse_id:
+        raise ValueError("The published dashboard has no SQL warehouse")
+
+    board = json.loads(client.lakeview.get(dashboard_id).serialized_dashboard)
+    datasets = {d["name"]: d for d in board["datasets"]}
+    page = next(p for p in board["pages"] if p["name"] == "repo_detail")
+    names = {
+        q["query"]["datasetName"]
+        for item in page["layout"]
+        for q in item["widget"].get("queries", [])
+    }
+    if not names:
+        raise ValueError("The deployed Repo drill-down page has no datasets")
+
+    pipeline_schema = resources["schemas"]["gharchive"]
+    catalog = pipeline_schema["catalog_name"]
+    schema = pipeline_schema["name"] + "_gold"
+    for name in sorted(names):
+        saved = datasets[name]
+        if (saved.get("catalog"), saved.get("schema")) != (catalog, schema):
+            raise ValueError(f"Deployed dataset {name} must use {catalog}.{schema}")
+        released_sql = "".join(released_datasets[name]["queryLines"]).strip()
+        if "".join(saved["queryLines"]).strip() != released_sql:
+            raise ValueError(f"Deployed SQL for {name} differs from the release")
+        rows = run_dataset(
+            client,
+            saved,
+            [],
+            catalog=catalog,
+            schema=schema,
+            warehouse_id=warehouse_id,
+            row_limit=1,
+        )
+        print(f"Repo drill-down: {name} succeeded in {catalog}.{schema} (sample rows: {len(rows)})")
+
+
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
     datasets = {d["name"]: d for d in json.loads(board)["datasets"]}
+    if phase == "production":
+        verify_production(WorkspaceClient(), json.load(sys.stdin)["resources"], datasets)
+        return
     client = WorkspaceClient(
         host=f"https://{os.environ['DBT_HOST']}", token=os.environ["DBT_ACCESS_TOKEN"]
+    )
+    query = partial(
+        run_dataset,
+        client,
+        catalog="workspace",
+        schema=ci_schema(),
+        warehouse_id=os.environ["DBT_WAREHOUSE_ID"],
     )
     if phase == "initial":
         verify_draft(client, board)
     date = StatementParameterListItem(name="report_date", type="DATE", value="2026-01-14")
-    rows = run_dataset(client, datasets["ds_backfill"], [date])
+    rows = query(datasets["ds_backfill"], [date])
     assert sum(int(row["hours"]) for row in rows) == 336, rows
     gaps = [(r["workflow_start"], r["workflow_end"]) for r in rows if r["workflow_start"]]
     expected = [("2026-01-02T00", "2026-01-02T01")] if phase == "initial" else []
     assert gaps == expected, rows
     assert all(int(r["hours"]) == 168 for r in rows if r["reporting_window"] == "Current")
 
-    (budget,) = run_dataset(client, datasets["ds_budget"], [])
+    (budget,) = query(datasets["ds_budget"], [])
     assert (budget["requests_used"], budget["not_modified"]) == ("4", "1"), budget
     assert int(budget["requests_remaining"]) == int(budget["daily_limit"]) - 4, budget
     assert budget["trending_without_metadata"] == budget["waiting_in_queue"] == "0", budget
-    assert not run_dataset(client, datasets["ds_metadata_backlog"], [])
+    assert not query(datasets["ds_metadata_backlog"], [])
 
-    timeline = run_dataset(client, datasets["ds_trending"], [])
+    timeline = query(datasets["ds_trending"], [])
     by_day = {r["detail_date"]: r for r in timeline}
     assert len(timeline) == len(by_day) == 31, timeline
     assert {r["repo"] for r in timeline} == {"01. demo/repo"}, timeline
@@ -98,12 +154,12 @@ def main(phase):
     note = by_day["2026-01-14"]["attribute_changes"]
     assert all(s in note for s in ("first/repo → demo/repo", "first → demo", "(none) → Python"))
 
-    history = run_dataset(client, datasets["ds_rank_history"], [])
+    history = query(datasets["ds_rank_history"], [])
     dates = {r["as_of_date"]: r for r in history}
     assert all(r["repo_id"] == "1" for r in history), history
     assert len(history) == len(dates), history
     latest = dates["2026-01-14"]
-    climbers = run_dataset(client, datasets["ds_climbers"], [])
+    climbers = query(datasets["ds_climbers"], [])
     if phase == "initial":
         assert len(dates) == 1 and latest["entry_status"] == "No prior snapshot", history
         assert not climbers and latest["places_climbed"] is None, latest
