@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+from io import DEFAULT_BUFFER_SIZE
 from pathlib import Path
-from typing import Protocol
+from typing import BinaryIO, Protocol
 
 
 class Sink(Protocol):
     def exists(self, rel_path: str) -> bool: ...
+    def file_size(self, rel_path: str) -> int | None: ...
+    def open_read(self, rel_path: str) -> BinaryIO: ...
     def files(self, rel_dir: str) -> list[str]: ...
     def read(self, rel_path: str) -> bytes: ...
     def put(self, local: Path, rel_path: str) -> None: ...
@@ -35,11 +38,16 @@ class VolumeSink:
             ) from None
 
     def exists(self, rel_path: str) -> bool:
+        return self.file_size(rel_path) is not None
+
+    def file_size(self, rel_path: str) -> int | None:
         try:
-            self.client.files.get_metadata(f"{self.root}/{rel_path}")
+            size = self.client.files.get_metadata(f"{self.root}/{rel_path}").content_length
         except self._not_found:
-            return False
-        return True
+            return None
+        if size is None:
+            raise OSError(f"No content length for existing file {rel_path}")
+        return size
 
     def files(self, rel_dir: str) -> list[str]:
         try:
@@ -48,8 +56,15 @@ class VolumeSink:
         except self._not_found:
             return []
 
+    def open_read(self, rel_path: str) -> BinaryIO:
+        stream = self.client.files.download(f"{self.root}/{rel_path}").contents
+        # Prevent the SDK's HTTP iterator from buffering a full archive for a one-byte gzip probe.
+        if hasattr(stream, "set_chunk_size"):
+            stream.set_chunk_size(DEFAULT_BUFFER_SIZE)
+        return stream
+
     def read(self, rel_path: str) -> bytes:
-        with self.client.files.download(f"{self.root}/{rel_path}").contents as stream:
+        with self.open_read(rel_path) as stream:
             return stream.read()
 
     def put(self, local: Path, rel_path: str) -> None:
@@ -65,6 +80,15 @@ class LocalSink:
 
     def exists(self, rel_path: str) -> bool:
         return (self.root / rel_path).exists()
+
+    def file_size(self, rel_path: str) -> int | None:
+        try:
+            return (self.root / rel_path).stat().st_size
+        except FileNotFoundError:
+            return None
+
+    def open_read(self, rel_path: str) -> BinaryIO:
+        return (self.root / rel_path).open("rb")
 
     def files(self, rel_dir: str) -> list[str]:
         folder = self.root / rel_dir

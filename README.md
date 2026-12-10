@@ -395,6 +395,9 @@ To open **Repo drill-down**, right-click a repository bar on **Overview** and ch
 Repo drill-down**, or pick a repository on the page. The timeline shows stars, forks, pull requests
 and bot share for the 30 UTC dates ending on the report, plus recorded name, owner and language changes
 across the available metadata history. Repository IDs connect activity across renames and transfers.
+New links include the repository ID. Earlier rank-and-name links use ranking history to identify
+the repository when the recorded identity is unambiguous. Both show the current top-20 report.
+The PR leaderboard also groups by repository ID and displays the latest observed name.
 
 The dashboard is defined in `src/dashboards/gharchive_insights.lvdash.json`. Its queries use
 unqualified table names, and `dataset_schema` in `resources/gharchive.dashboard.yml` points them at

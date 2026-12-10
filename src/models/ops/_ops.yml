@@ -22,13 +22,13 @@ models:
       - name: repo_id
         data_tests: [unique, not_null]
       - name: repo_name
-        description: Current name for known repos (avoids rename redirects), else latest seen.
+        description: Current name for known repos, else latest seen. Requests use repo_id.
         data_tests: [not_null]
       - name: reason
         data_tests:
           - accepted_values:
               arguments:
-                values: [trending, most_active, refresh]
+                values: [trending, identity_repair, most_active, refresh]
       - name: etag
         description: ETag from the last 200/304 response, sent as If-None-Match (null if unknown).
 
@@ -82,6 +82,11 @@ unit_tests:
           - { repo_id: 20, full_name: "b/busy" }
           - { repo_id: 70, full_name: "g/stale" }
           - { repo_id: 80, full_name: "h/fresh" }
+      - input: ref('stg_gharchive__repo_fetches')
+        rows:
+          - { queued_repo_id: 90, repo_id: 91, requested_name: "i/reused", fetched_at: "2026-09-20", fetch_outcome: "ok" }
+          - { queued_repo_id: 92, repo_id: 93, requested_name: "j/reused", fetched_at: "2026-09-20", fetch_outcome: "ok" }
+          - { queued_repo_id: 92, repo_id: 92, requested_name: "j/reused", fetched_at: "2026-09-21", fetch_outcome: "not_found" }
       - input: ref('int_repo_latest_fetch')
         rows:
           - { repo_id: 10, last_checked_at: "2026-09-24 00:00:00", latest_outcome: "ok", is_available: true, last_etag: '"e10"' }
@@ -92,5 +97,6 @@ unit_tests:
     expect:
       rows:
         - { priority: 1, repo_id: 10, repo_name: "a/trend-renamed", reason: "trending", etag: '"e10"' }
-        - { priority: 2, repo_id: 20, repo_name: "b/busy", reason: "most_active", etag: '"e20"' }
-        - { priority: 3, repo_id: 70, repo_name: "g/stale", reason: "refresh", etag: '"e70"' }
+        - { priority: 2, repo_id: 90, repo_name: "i/reused", reason: "identity_repair", etag: null }
+        - { priority: 3, repo_id: 20, repo_name: "b/busy", reason: "most_active", etag: '"e20"' }
+        - { priority: 4, repo_id: 70, repo_name: "g/stale", reason: "refresh", etag: '"e70"' }

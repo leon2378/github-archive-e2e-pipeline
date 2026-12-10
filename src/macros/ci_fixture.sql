@@ -86,6 +86,8 @@
         union all
         select source_hour, timestamp '2026-01-01', true, 'planned', cast(null as bigint)
         from hours where id in (0, 338)
+        union all
+        select '2025-12-01 13:00:00', timestamp '2026-02-01', false, 'skipped', 0L
     {% endcall %}
 {% endmacro %}
 
@@ -161,6 +163,10 @@
             )
             and (select count(*) from {{ schema }}.ops_archive_hours where state = 'missing')
                 = {{ 0 if repaired else 1 }}
+            and exists (
+                select 1 from {{ schema }}.ops_archive_hours
+                where source_hour = timestamp_ntz '2025-12-01 13:00:00' and state = 'empty'
+            )
             and exists (
                 select 1 from {{ schema }}.rpt_trending_repos
                 where repo_id = 1 and as_of_date = date '2026-01-14' and stars_in_window = 168

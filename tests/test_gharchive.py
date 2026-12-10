@@ -130,6 +130,23 @@ def test_slim_file_filters_event_types_and_skips_bad_lines(tmp_path):
     assert [e["id"] for e in read_gz(dst)] == ["1"]
 
 
+@pytest.mark.parametrize("event_types", [None, frozenset({"WatchEvent"})])
+def test_malformed_records_do_not_block_good_neighbors(tmp_path, event_types):
+    src, dst = tmp_path / "raw.gz", tmp_path / "slim.gz"
+    rows = [
+        make_event(id="first"),
+        None,
+        [],
+        make_event(actor="wrong"),
+        make_event(repo=[1]),
+        make_event(org=True),
+        make_event(id="last"),
+    ]
+    write_gz(src, [orjson.dumps(row) for row in rows])
+    assert gharchive.slim_file(src, dst, event_types) == gharchive.SlimStats(2, 2, 5)
+    assert [e["id"] for e in read_gz(dst)] == ["first", "last"]
+
+
 def test_run_uploads_new_hours_and_skips_existing_and_unpublished(
     tmp_path, monkeypatch, offline_download
 ):
@@ -140,7 +157,8 @@ def test_run_uploads_new_hours_and_skips_existing_and_unpublished(
     # Hour 0 was loaded by an earlier run; hour 2 isn't published on GH Archive yet.
     existing = volume / "events/2026-09-01/2026-09-01-0.json.gz"
     existing.parent.mkdir(parents=True)
-    existing.write_bytes(b"loaded earlier")
+    write_gz(existing, [orjson.dumps(make_event(id="loaded earlier"))])
+    original = existing.read_bytes()
 
     def fake_download(client, key, dst):
         if key == "2026-09-01-2":
@@ -153,7 +171,7 @@ def test_run_uploads_new_hours_and_skips_existing_and_unpublished(
     counts = gharchive.run(hours, gharchive.LocalSink(volume), workers=2)
 
     assert counts == {"skipped": 1, "uploaded": 1, "missing": 1}
-    assert existing.read_bytes() == b"loaded earlier"
+    assert existing.read_bytes() == original
     uploaded = read_gz(volume / "events/2026-09-01/2026-09-01-1.json.gz")
     assert [e["id"] for e in uploaded] == ["2026-09-01-1"]
     [plan] = (volume / "archive_hours").glob("*-plan.json")
@@ -165,11 +183,52 @@ def test_run_uploads_new_hours_and_skips_existing_and_unpublished(
     assert audit["skipped"]["rows_written"] is None
 
 
+def test_interrupted_empty_hour_recovers_zero_count_on_retry(
+    tmp_path, monkeypatch, offline_download
+):
+    hour = datetime(2026, 9, 1, tzinfo=UTC)
+    sink = gharchive.LocalSink(tmp_path)
+
+    def empty_download(client, key, dst):
+        dst.write_bytes(gzip.compress(b""))
+        return True
+
+    put = sink.put
+
+    def interrupt_outcome(local, path):
+        if path.endswith("-outcomes.json"):
+            raise OSError("lost outcome")
+        put(local, path)
+
+    monkeypatch.setattr(gharchive, "download", empty_download)
+    monkeypatch.setattr(sink, "put", interrupt_outcome)
+    with pytest.raises(OSError, match="lost outcome"):
+        gharchive.run([hour], sink, workers=1)
+    monkeypatch.setattr(sink, "put", put)
+    monkeypatch.setattr(
+        gharchive, "download", lambda *args: pytest.fail("re-downloaded empty hour")
+    )
+    assert gharchive.run([hour], sink, workers=1) == {"skipped": 1}
+    [receipt] = (tmp_path / "archive_hours").glob("*-outcomes.json")
+    assert orjson.loads(receipt.read_bytes())["rows_written"] == 0
+
+
+def test_invalid_landed_gzip_is_not_an_empty_hour(tmp_path, offline_download):
+    hour = datetime(2026, 9, 1, tzinfo=UTC)
+    sink = gharchive.LocalSink(tmp_path)
+    landed = tmp_path / gharchive.target_path(hour)
+    landed.parent.mkdir(parents=True)
+    for data in (b"", b"invalid", gzip.compress(b"")[:-3]):
+        landed.write_bytes(data)
+        assert gharchive.run([hour], sink, workers=1) == {"failed": 1}
+
+
 def test_scheduled_run_repairs_an_old_gap_without_expanding_the_monitored_period(
     tmp_path, monkeypatch, offline_download
 ):
     def queue(table, query):
         assert table == "cat.gold.ops_archive_hours" and "limit 1" in query
+        assert "state = 'landed' and rows_written is null and bronze_rows is null" in query
         return [["2024-01-01 05:00:00"]]
 
     def download(client, key, dst):
