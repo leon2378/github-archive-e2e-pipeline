@@ -1,5 +1,5 @@
-name: Repair GitHub Archive repository identities
-run-name: Recheck misdirected repository IDs and refresh GitHub Activity Insights
+name: Backfill the November repository timeline
+run-name: Fill 360 November archive hours and verify the 30-day dashboard
 
 on:
   workflow_dispatch:
@@ -7,14 +7,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+
 jobs:
-  repair:
-    name: Repair and verify production data
+  backfill:
+    name: Backfill and verify 9–23 November UTC
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      LANDING_VOLUME_PATH: /Volumes/workspace/gharchive/landing
     steps:
       - uses: actions/checkout@v5
         with:
@@ -22,88 +27,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
       - uses: databricks/setup-cli@main
       - run: pip install -r requirements.txt
-      - name: Resolve the deployed job and dashboard
-        run: databricks bundle summary -t prod -o json > "$RUNNER_TEMP/prod-bundle.json"
-      - name: Prepare a bounded repair using the deployed enrichment task
-        shell: python
-        run: |
-          import json
-          import os
-          import sys
-          from io import BytesIO
-          from pathlib import Path
-          from databricks.sdk import WorkspaceClient
-          sys.path.insert(0, str(Path.cwd()))
-          from ingestion.warehouse import query_table
-
-          tmp = Path(os.environ["RUNNER_TEMP"])
-          resources = json.loads((tmp / "prod-bundle.json").read_text())["resources"]
-          client = WorkspaceClient()
-          settings = client.jobs.get(int(resources["jobs"]["gharchive_daily"]["id"])).settings
-          task = next(t for t in settings.tasks if t.task_key == "enrich_repos")
-          environment = next(e for e in settings.environments if e.environment_key == task.environment_key)
-          spark_task = task.spark_python_task.as_dict()
-          params = spark_task["parameters"]
-          volume = params[params.index("--volume-path") + 1]
-          if volume != "/Volumes/workspace/gharchive/landing":
-              raise ValueError(f"Unexpected landing volume {volume}")
-          run_key = os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
-          rows = query_table("workspace.gharchive.silver_repo_fetches", """
-              select queued_repo_id, max_by(requested_name, fetched_at)
-              from {table} group by queued_repo_id
-              having max(fetched_at) filter (where http_status = 200 and queued_repo_id <> repo_id)
-                  > coalesce(max(fetched_at) filter (where queued_repo_id = repo_id
-                    and http_status in (200, 304, 403, 404, 451)), timestamp '1970-01-01')
-              order by queued_repo_id""")
-          if rows is None:
-              raise ValueError("Production fetch log unavailable")
-          print(f"{len(rows)} repository IDs awaiting a matching check")
-          if rows:
-              path = f"{volume}/identity-repair-{run_key}.jsonl"
-              queue = "".join(json.dumps({"repo_id": int(i), "repo_name": name}) + "\n" for i, name in rows)
-              client.files.upload(path, BytesIO(queue.encode()), overwrite=False)
-              (tmp / "repair-queue-path").write_text(path)
-              params.extend(["--queue-file", path])
-              repair = {
-                  "run_name": "Recheck historical repository identity mismatches",
-                  "idempotency_token": f"gharchive-identity-{run_key}", "timeout_seconds": 1440,
-                  "environments": [environment.as_dict()],
-                  "tasks": [{"task_key": "enrich_repos", "spark_python_task": spark_task,
-                             "environment_key": task.environment_key}],
-              }
-              (tmp / "repair-task.json").write_text(json.dumps(repair))
-          dashboard = {
-              "run_name": "Refresh GitHub Activity Insights after the repository fixes",
-              "idempotency_token": f"gharchive-audit-dashboard-{run_key}", "timeout_seconds": 720,
-              "tasks": [{"task_key": "refresh_dashboard", "dashboard_task": {
-                  "dashboard_id": resources["dashboards"]["gharchive_insights"]["id"]}}],
-          }
-          (tmp / "dashboard-task.json").write_text(json.dumps(dashboard))
-      - name: Enrich only the affected IDs within the normal daily budget
-        shell: bash
-        run: |
-          if test -f "$RUNNER_TEMP/repair-task.json"; then
-            databricks jobs submit --json @"$RUNNER_TEMP/repair-task.json" --timeout 26m -o json |
-              jq -e '{run_id,result:.state.result_state} | ., (.result == "SUCCESS")'
-          fi
-      - name: Remove this run's temporary queue after enrichment
-        shell: python
-        run: |
-          import os
-          from pathlib import Path
-          from databricks.sdk import WorkspaceClient
-          receipt = Path(os.environ["RUNNER_TEMP"]) / "repair-queue-path"
-          if receipt.exists():
-              expected = ("/Volumes/workspace/gharchive/landing/identity-repair-" +
-                          os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"] + ".jsonl")
-              if receipt.read_text() != expected:
-                  raise ValueError("Unexpected temporary queue path")
-              WorkspaceClient().files.delete(expected)
-      - name: Process the receipts and rebuild the production models
+      - name: Land 72 hours from November 9 through 11 UTC
+        run: python -m ingestion.gharchive --start 2026-11-09T00 --end 2026-11-12T00
+      - name: Land 72 hours from November 12 through 14 UTC
+        run: python -m ingestion.gharchive --start 2026-11-12T00 --end 2026-11-15T00
+      - name: Land 72 hours from November 15 through 17 UTC
+        run: python -m ingestion.gharchive --start 2026-11-15T00 --end 2026-11-18T00
+      - name: Land 72 hours from November 18 through 20 UTC
+        run: python -m ingestion.gharchive --start 2026-11-18T00 --end 2026-11-21T00
+      - name: Land 72 hours from November 21 through 23 UTC
+        run: python -m ingestion.gharchive --start 2026-11-21T00 --end 2026-11-24T00
+      - name: Process the landed hours and rebuild the production reports
         run: databricks bundle run -t prod --only refresh_pipeline,dbt_build gharchive_daily
-      - name: Verify that each misdirected ID now has a matching check
+      - name: Verify all 720 archive hours for the December 8 report
         shell: python
         run: |
           from pathlib import Path
@@ -111,24 +51,21 @@ jobs:
           sys.path.insert(0, str(Path.cwd()))
           from ingestion.warehouse import query_table
 
-          verification = query_table("workspace.gharchive.silver_repo_fetches", """
-              with histories as (
-                  select queued_repo_id,
-                      max(fetched_at) filter (where http_status = 200 and queued_repo_id <> repo_id) as last_mismatch,
-                      max(fetched_at) filter (where queued_repo_id = repo_id
-                        and http_status in (200, 304, 403, 404, 451)) as last_matching
-                  from {table} group by queued_repo_id
-              )
-              select count(*), count_if(last_matching >= last_mismatch)
-              from histories where last_mismatch is not null""")
-          if not verification:
-              raise RuntimeError("Could not verify repository identity history")
-          affected, checked = (int(value) for value in verification[0])
-          print(f"{checked} of {affected} historically misdirected repository IDs have a matching check")
-          if affected != checked:
-              raise RuntimeError(f"{affected - checked} IDs remain outstanding")
+          rows = query_table("workspace.gharchive_gold.ops_archive_days", """
+              select count_if(complete_hours = 24), sum(complete_hours)
+              from {table} where source_date between date '2026-11-09' and date '2026-12-08'""")
+          print(f"November 9 through December 8 UTC: complete days and hours = {rows}")
+          if not rows or [int(value) for value in rows[0]] != [30, 720]:
+              raise ValueError("The 30-day reporting history is still incomplete")
       - name: Refresh the published dashboard
         shell: bash
         run: |
-          databricks jobs submit --json @"$RUNNER_TEMP/dashboard-task.json" --timeout 15m -o json |
+          databricks bundle summary -t prod -o json |
+            jq --arg key "timeline-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" '{
+              run_name: "Refresh the completed 30-day GitHub Activity Insights timeline",
+              idempotency_token: $key, timeout_seconds: 720,
+              tasks: [{ task_key: "refresh_dashboard", dashboard_task: {
+                dashboard_id: .resources.dashboards.gharchive_insights.id } }]
+            }' > "$RUNNER_TEMP/dashboard-refresh.json"
+          databricks jobs submit --json @"$RUNNER_TEMP/dashboard-refresh.json" --timeout 15m -o json |
             jq -e '{run_id,result:.state.result_state} | ., (.result == "SUCCESS")'
