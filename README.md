@@ -13,7 +13,7 @@ changing dimension.
 
 *Published GitHub Activity Insights dashboard, reporting through 8 December 2026 UTC.
 The overview KPIs cover all recorded activity. The table below covers the latest 30 complete days.
-[View all six published dashboard pages (PDF)](docs/dashboard.pdf)*
+[Six-page dashboard snapshot from 10 December (PDF)](docs/dashboard.pdf)*
 
 ## Production snapshot — 10 December 2026
 
@@ -405,6 +405,10 @@ weekly growth rate.
 **Today so far (UTC)** shows hourly event counts, bot share, archive status and the most recent
 loaded source hour. Pending hours have blank counts. A completed archive with zero events shows 0.
 
+**Activity heatmap** shows the average number of GitHub events for each weekday and hour. The
+date-range picker narrows the latest 30 complete UTC days. Each observed day contributes once
+to its weekday’s average, including hours with zero events. Incomplete dates are excluded.
+
 **Backfill preview** groups both comparison windows into contiguous UTC ranges for a selected date. Copy the start and exclusive end of a missing or unaudited range into **Manual backfill**. Landed ranges point to pipeline processing.
 
 **Ranking history** records the ranking on each reporting date the job observes. A rerun replaces
@@ -469,4 +473,3 @@ The whole project runs on the free tier, which shaped a few of the choices above
 - **LLM enrichment:** classify trending repos by topic with `ai_query()`.
 - **Metric views:** define "stars", "active repos" and similar metrics once, in Unity Catalog
   metric views.
-- **Richer dashboard:** add a weekday × hour heatmap and a date-range filter as history builds up.

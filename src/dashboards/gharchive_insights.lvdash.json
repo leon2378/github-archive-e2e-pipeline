@@ -316,6 +316,30 @@
       "queryLines": [
         "select as_of_date, trending_rank, repo_name, queue_position, status from rpt_enrichment_backlog"
       ]
+    },
+    {
+      "name": "ds_activity_heatmap",
+      "displayName": "Activity per complete UTC hour",
+      "queryLines": [
+        "with complete_days as (\n",
+        "    select source_date as activity_date\n",
+        "    from ops_archive_days\n",
+        "    where complete_hours = 24\n",
+        "    order by source_date desc\n",
+        "    limit 30\n",
+        "), hours as (\n",
+        "    select activity_date, explode(sequence(0, 23)) as event_hour\n",
+        "    from complete_days\n",
+        ")\n",
+        "select h.activity_date,\n",
+        "    format_string('%d %s', weekday(h.activity_date) + 1, date_format(h.activity_date, 'EEE')) as weekday_utc,\n",
+        "    format_string('%02d:00', h.event_hour) as hour_utc,\n",
+        "    coalesce(sum(f.events), 0L) as events\n",
+        "from hours h\n",
+        "left join fct_hourly_activity f\n",
+        "    on f.event_date = h.activity_date and f.event_hour = h.event_hour\n",
+        "group by h.activity_date, h.event_hour"
+      ]
     }
   ],
   "pages": [
@@ -3771,6 +3795,139 @@
             "y": 6,
             "width": 6,
             "height": 10
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "activity_heatmap",
+      "displayName": "Activity heatmap",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_heatmap_dates",
+            "queries": [
+              {
+                "name": "date_range",
+                "query": {
+                  "datasetName": "ds_activity_heatmap",
+                  "fields": [
+                    {
+                      "name": "activity_date",
+                      "expression": "`activity_date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-date-range-picker",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "activity_date",
+                    "displayName": "Activity date (UTC)",
+                    "queryName": "date_range"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Date range (UTC)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_activity_heatmap",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_activity_heatmap",
+                  "fields": [
+                    {
+                      "name": "hour_utc",
+                      "expression": "`hour_utc`"
+                    },
+                    {
+                      "name": "weekday_utc",
+                      "expression": "`weekday_utc`"
+                    },
+                    {
+                      "name": "avg(events)",
+                      "expression": "AVG(`events`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "heatmap",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_utc",
+                  "displayName": "Hour (UTC)",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  },
+                  "axis": {
+                    "title": "Hour of day (UTC)"
+                  }
+                },
+                "y": {
+                  "fieldName": "weekday_utc",
+                  "displayName": "Weekday (UTC)",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  },
+                  "axis": {
+                    "title": "ISO weekday (UTC)"
+                  }
+                },
+                "color": {
+                  "fieldName": "avg(events)",
+                  "displayName": "Average events per hour",
+                  "scale": {
+                    "type": "quantitative",
+                    "colorRamp": {
+                      "mode": "scheme",
+                      "scheme": "viridis"
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Average GitHub events by weekday and hour",
+                "showDescription": true,
+                "description": "Choose a range within the latest 30 complete UTC days. Each cell averages the event count for that weekday and hour. Complete hours with no events count as zero."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 7
           }
         }
       ],

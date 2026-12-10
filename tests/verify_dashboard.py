@@ -74,6 +74,19 @@ def verify_draft(client, board):
         assert selection["parameters"][0]["keyword"] == "repository"
         for name in ("w_repo_summary", "w_repo_timeline"):
             assert widgets[name]["queries"][0]["query"]["datasetName"] == selection["datasetName"]
+        widgets = {item["widget"]["name"]: item["widget"] for item in pages["activity_heatmap"]}
+        picker = widgets["w_heatmap_dates"]
+        chart = widgets["w_activity_heatmap"]
+        (bound,) = picker["spec"]["encodings"]["fields"]
+        (date_query,) = picker["queries"]
+        (chart_query,) = chart["queries"]
+        assert picker["spec"]["widgetType"] == "filter-date-range-picker"
+        assert (bound["queryName"], bound["fieldName"]) == (date_query["name"], "activity_date")
+        assert date_query["query"]["fields"][0]["expression"] == "`activity_date`"
+        assert date_query["query"]["datasetName"] == chart_query["query"]["datasetName"]
+        assert chart["spec"]["widgetType"] == "heatmap"
+        metric = chart["spec"]["encodings"]["color"]["fieldName"]
+        assert {"name": metric, "expression": "AVG(`events`)"} in chart_query["query"]["fields"]
     finally:
         client.lakeview.trash(draft.dashboard_id)
 
@@ -191,6 +204,29 @@ def verify_repository_identity(query, datasets):
             assert {row["language"] for row in rows} == {expected}, (name, rows)
 
 
+def verify_heatmap(query, dataset):
+    # Two complete Mondays in range, one partial Monday, and a complete day outside each bound.
+    sql = """with ops_archive_days(source_date, complete_hours) as (
+        values (date '2026-05-25', 24), (date '2026-06-01', 24), (date '2026-06-08', 24),
+               (date '2026-06-15', 23), (date '2026-06-16', 24)
+    ), fct_hourly_activity(event_date, event_hour, events) as (
+        values (date '2026-05-25', 0, 1000), (date '2026-06-01', 0, 3),
+               (date '2026-06-01', 0, 5), (date '2026-06-08', 23, 6),
+               (date '2026-06-15', 0, 500), (date '2026-06-16', 0, 1000)
+    ) select weekday_utc, hour_utc, count(*) as samples, avg(events) as mean_events
+    from ("""
+    filtered = """
+) where activity_date between date '2026-06-01' and date '2026-06-15'
+    group by weekday_utc, hour_utc"""
+    rows = query({**dataset, "queryLines": [sql, *dataset["queryLines"], filtered]}, [])
+    assert len(rows) == 24 and {r["weekday_utc"] for r in rows} == {"1 Mon"}, rows
+    assert all(int(r["samples"]) == 2 for r in rows), rows
+    means = {r["hour_utc"]: float(r["mean_events"]) for r in rows}
+    expected = {f"{hour:02}:00": 0.0 for hour in range(24)}
+    expected.update({"00:00": 4.0, "23:00": 3.0})
+    assert means == expected, rows
+
+
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
     release = json.loads(board)
@@ -211,6 +247,7 @@ def main(phase):
     if phase == "initial":
         verify_draft(client, board)
         verify_repository_identity(query, datasets)
+        verify_heatmap(query, datasets["ds_activity_heatmap"])
     date = StatementParameterListItem(name="report_date", type="DATE", value="2026-01-14")
     rows = query(datasets["ds_backfill"], [date])
     assert sum(int(row["hours"]) for row in rows) == 336, rows
