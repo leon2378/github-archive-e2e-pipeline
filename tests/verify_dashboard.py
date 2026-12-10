@@ -82,7 +82,26 @@ def repository_parameter(value=None):
     return [StatementParameterListItem(name="repository", type="STRING", value=value)]
 
 
-def verify_production(client, resources, released_datasets):
+def page_datasets(board):
+    return {
+        page["name"]: {
+            query["query"]["datasetName"]
+            for item in page["layout"]
+            for query in item["widget"].get("queries", [])
+        }
+        for page in board["pages"]
+    }
+
+
+def statement_parameters(dataset):
+    # Typed NULL selects the report's default repository or latest complete reporting date.
+    return [
+        StatementParameterListItem(name=parameter["keyword"], type=parameter["dataType"])
+        for parameter in sorted(dataset.get("parameters", []), key=lambda p: p["keyword"])
+    ]
+
+
+def verify_production(client, resources, release):
     dashboard_id = resources["dashboards"]["gharchive_insights"]["id"]
     published = client.lakeview.get_published(dashboard_id)
     warehouse_id = published.warehouse_id
@@ -99,35 +118,48 @@ def verify_production(client, resources, released_datasets):
         raise ValueError("The dashboard draft is newer than its published revision")
     board = json.loads(draft.serialized_dashboard)
     datasets = {d["name"]: d for d in board["datasets"]}
-    page = next(p for p in board["pages"] if p["name"] == "repo_detail")
-    names = {
-        q["query"]["datasetName"]
-        for item in page["layout"]
-        for q in item["widget"].get("queries", [])
-    }
-    if not names:
-        raise ValueError("The deployed Repo drill-down page has no datasets")
+    released_datasets = {d["name"]: d for d in release["datasets"]}
+    if not datasets or datasets.keys() != released_datasets.keys():
+        difference = sorted(datasets.keys() ^ released_datasets.keys())
+        raise ValueError(
+            f"Deployed dashboard dataset inventory differs from the release: {difference}"
+        )
+    pages = page_datasets(board)
+    released_pages = page_datasets(release)
+    if not pages or pages.keys() != released_pages.keys():
+        raise ValueError(
+            f"Deployed dashboard pages differ: {sorted(pages.keys() ^ released_pages.keys())}"
+        )
+    for page, names in pages.items():
+        if names != released_pages[page] or not names <= datasets.keys():
+            raise ValueError(
+                f"Dataset references on dashboard page {page} do not match the release"
+            )
 
     pipeline_schema = resources["schemas"]["gharchive"]
     catalog = pipeline_schema["catalog_name"]
     schema = pipeline_schema["name"] + "_gold"
-    for name in sorted(names):
-        saved = datasets[name]
+    for name, saved in sorted(datasets.items()):
         if (saved.get("catalog"), saved.get("schema")) != (catalog, schema):
             raise ValueError(f"Deployed dataset {name} must use {catalog}.{schema}")
-        released_sql = "".join(released_datasets[name]["queryLines"]).strip()
+        expected = released_datasets[name]
+        released_sql = "".join(expected["queryLines"]).strip()
         if "".join(saved["queryLines"]).strip() != released_sql:
             raise ValueError(f"Deployed SQL for {name} differs from the release")
+        parameters = statement_parameters(saved)
+        if parameters != statement_parameters(expected):
+            raise ValueError(f"Deployed parameters for {name} differ from the release")
         rows = run_dataset(
             client,
             saved,
-            repository_parameter() if name == "ds_trending" else [],
+            parameters,
             catalog=catalog,
             schema=schema,
             warehouse_id=warehouse_id,
             row_limit=1,
         )
-        print(f"Repo drill-down: {name} succeeded in {catalog}.{schema} (sample rows: {len(rows)})")
+        print(f"{name} succeeded in {catalog}.{schema} (sample rows: {len(rows)})")
+    print(f"Verified {len(datasets)} datasets across {len(pages)} published dashboard pages.")
 
 
 def verify_repository_identity(query, datasets):
@@ -161,10 +193,11 @@ def verify_repository_identity(query, datasets):
 
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
-    datasets = {d["name"]: d for d in json.loads(board)["datasets"]}
+    release = json.loads(board)
     if phase == "production":
-        verify_production(WorkspaceClient(), json.load(sys.stdin)["resources"], datasets)
+        verify_production(WorkspaceClient(), json.load(sys.stdin)["resources"], release)
         return
+    datasets = {d["name"]: d for d in release["datasets"]}
     client = WorkspaceClient(
         host=f"https://{os.environ['DBT_HOST']}", token=os.environ["DBT_ACCESS_TOKEN"]
     )
