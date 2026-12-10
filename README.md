@@ -9,13 +9,33 @@ rankings and activity analytics. The repos that matter are enriched from the Git
 (language, topics, license, age), and their attributes are tracked over time as a Type 2 slowly
 changing dimension.
 
-![GitHub Activity Insights dashboard](docs/images/dashboard.png)
+![Published overview showing activity totals, the 8 December reporting date and 168 of 168 hours in both ranking windows](docs/images/dashboard.png)
 
-*The **GitHub Activity Insights** AI/BI dashboard on production data from Sep 23–27, 2026
-(8.34M events across 2.11M active repos), deployed as code with the rest of the pipeline.
-[PDF version](docs/dashboard.pdf)*
+*Published GitHub Activity Insights dashboard, reporting through 8 December 2026 UTC.
+The overview KPIs cover all recorded activity. The table below covers the latest 30 complete days.
+[View all six published dashboard pages (PDF)](docs/dashboard.pdf)*
 
-## Results
+## Production snapshot — 10 December 2026
+
+From 9 November through 8 December 2026 UTC, the pipeline recorded **4,930,147 distinct events**
+across **1,541,170 active repositories**. The November backfill restored 360 archive hours in five
+72-hour batches, then rebuilt the reports and refreshed the published dashboard. [Backfill run](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48445643995)
+
+| Production measure | Verified result |
+|---|---|
+| 30-day archive coverage | 720 of 720 hours across 30 complete UTC days |
+| Weekly ranking coverage | 168 of 168 hours for 2–8 December and 168 of 168 for 25 November–1 December |
+| Trending repositories | 100 ranked, 88 with a defined week-over-week growth rate. `stablyai/orca` led with 167 stars in the current week. |
+| Repo drill-down | 600 complete daily activity rows across the 20 displayed repositories |
+| Release checks | 52 Python tests passed. The deployment ran all 17 published SQL datasets across six pages. [Production run](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48447122293) |
+
+The Repo drill-down follows a repository ID across renames and rank changes. For example,
+`larpcity/larp` ranked third with 104 stars and 9 forks in the seven-day window. Its activity
+table shows how many archive hours contributed to each daily value.
+
+![Repo drill-down showing the weekly summary and daily activity for larpcity/larp](docs/images/repo-drilldown.png)
+
+## Earlier production measurements
 
 Measured in production, Sep 23 – Oct 2, 2026:
 
@@ -31,7 +51,8 @@ Measured in production, Sep 23 – Oct 2, 2026:
 | Test coverage | 29 pytest tests, 40 dbt data tests, 5 dbt unit tests, source freshness checks |
 | Deployment | Every push to `main` is linted, tested, validated and deployed by CI |
 
-### Production snapshot — 2 December 2026
+<details>
+<summary>2 December 2026 snapshot, before the November backfills</summary>
 
 Scheduled run `769734753077125` of `[prod] gharchive_daily` succeeded. It started at
 03:00:03.428 UTC and finished at 03:12:13.950 UTC, for an elapsed time of **12m 10.522s**.
@@ -60,6 +81,8 @@ At run completion, `ops_archive_hours` showed **0 overdue `missing` hours** and
 `missing` was 2 December 02:00 UTC. The latest loaded archive, 01:00 UTC, had 3,022 bronze
 rows. In `fct_hourly_activity`, the latest event hour was also 01:00 UTC, with
 **2,959 events**.
+
+</details>
 
 ## Architecture
 
