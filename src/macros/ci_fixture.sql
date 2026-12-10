@@ -91,26 +91,28 @@
     {% endcall %}
 {% endmacro %}
 
-{% macro ci_load_repos() %}
+{% macro ci_load_repos(enriched=true) %}
     {% set schema = ci_fixture_schema() %}
     {% call statement('fixture_repo_receipts') %}
-        create view {{ schema }}.bronze_repos as
+        create or replace view {{ schema }}.bronze_repos as
         select http_status, concat('/landing/repos/', cast(date_add(date '1970-01-01',
             cast(floor(unix_timestamp() / 86400) as int) + day_offset) as string),
             '/repos-batch.json.gz') as _source_file
         from values (0, 200), (0, 304), (0, 403), (0, 404), (0, 451), (0, 500), (-1, 200)
+            {% if enriched %}, (0, 200){% endif %}
             as checks(day_offset, http_status)
     {% endcall %}
     {% call statement('fixture_fetches') %}
-        create view {{ schema }}.silver_repo_fetches as
+        create or replace view {{ schema }}.silver_repo_fetches as
         select 1L as repo_id, 1L as queued_repo_id, 'demo/repo' as requested_name,
             'demo/repo' as full_name, timestamp '2026-01-14' as fetched_at, 200 as http_status,
             'ok' as fetch_outcome, 'demo-etag' as etag, 500L as stargazers_count,
             1L as forks_count, 1L as open_issues_count, 1L as subscribers_count,
             timestamp '2026-01-14' as pushed_at, timestamp '2026-01-14' as _ingested_at
+        {% if not enriched %}where false{% endif %}
     {% endcall %}
     {% call statement('fixture_history') %}
-        create view {{ schema }}.silver_repo_history as
+        create or replace view {{ schema }}.silver_repo_history as
         select 1L as repo_id, full_name, owner_login, 'User' as owner_type,
             'Fixture repo' as description, cast(null as string) as homepage, language,
             array('test') as topics, 'MIT' as license_spdx_id, false as is_fork,
@@ -122,6 +124,7 @@
             ('first/repo', 'first', null, true, timestamp '2026-01-07', timestamp '2026-01-14'),
             ('demo/repo', 'demo', 'Python', false, timestamp '2026-01-14', cast(null as timestamp))
             as versions(full_name, owner_login, language, is_archived, valid_from, valid_to)
+        {% if not enriched %}where false{% endif %}
     {% endcall %}
 {% endmacro %}
 

@@ -2,8 +2,7 @@
 
 -- Top repositories by stars in the most recent window, compared with the window before it.
 -- Rank complete windows. Comparison metrics are null until the preceding window is also complete.
--- Language, description and age come from dim_repo; they are null until a repo is enriched
--- (usually the day after it first trends).
+-- Language, description and age come from dim_repo. A later task fills them in after enrichment.
 {%- set window_days = var('trending_window_days') %}
 
 with daily as (

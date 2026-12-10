@@ -105,7 +105,7 @@ jobs:
               print(json.dumps({"pull_requests": [slim_event(json.loads(row)) for row in rows]}))
           PY
           )
-          dbt run-operation ci_load_repos --target ci
+          dbt run-operation ci_load_repos --target ci --args '{enriched: false}'
           dbt run-operation ci_load_events --target ci --args "$pr_args"
           dbt run-operation ci_load_legacy_facts --target ci
           dbt run --select +int_events_by_id --target ci
@@ -116,6 +116,9 @@ jobs:
           dbt run-operation ci_load_events --target ci --args "$(jq -c '.repaired = true' <<< "$pr_args")"
           dbt run --select int_archive_file_loads int_events_by_id fct_repo_daily_activity fct_hourly_activity \
             ops_archive_hours ops_archive_days ops_reporting_window rpt_trending_repos int_daily_ranking_snapshots --target ci
+          # Simulate the metadata landing after a repo appears in the freshly built queue.
+          dbt run-operation ci_load_repos --target ci
+          dbt build --select stg_gharchive__repo_fetches+ stg_gharchive__repo_history+ --target ci
           dbt test --select tag:archive_health --target ci
           dbt run-operation ci_assert_activity --target ci --args '{repaired: true}'
           python tests/verify_dashboard.py repaired

@@ -1,9 +1,9 @@
 {{ config(materialized='table') }}
 
--- Repos to fetch on the next GitHub API enrichment run, highest priority first.
+-- Repos to fetch after this run's rankings are built, highest priority first.
 -- ingestion/github_repos.py reads the top of this table, so the rules for "which repos matter"
 -- live here, versioned and tested with the other models:
---   1. every repo in the trending list
+--   1. every repo in the trending list, with missing metadata first
 --   2. IDs still awaiting a correct check after an old name resolved to another repository
 --   3. the most active repos by distinct human actors on the latest day of data
 --   4. already-enriched repos not checked for `enrichment_refresh_after_days`, oldest first
@@ -38,12 +38,15 @@ identity_checks as (
 
 trending as (
     select
-        repo_id,
-        repo_name,
+        ranked.repo_id,
+        ranked.repo_name,
         'trending' as reason,
         1 as priority_group,
-        trending_rank as rank_in_group
-    from {{ ref('rpt_trending_repos') }}
+        row_number() over (
+            order by case when known_repos.repo_id is null then 0 else 1 end, ranked.trending_rank
+        ) as rank_in_group
+    from {{ ref('rpt_trending_repos') }} as ranked
+    left join known_repos on ranked.repo_id = known_repos.repo_id
 ),
 
 most_active as (

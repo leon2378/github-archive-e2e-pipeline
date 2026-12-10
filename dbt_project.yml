@@ -13,8 +13,8 @@ vars:
   trending_top_n: 100
   # A repo created within this many days of the as-of date counts as "new".
   new_repo_days: 30
-  # GitHub API enrichment queue. Trending + active stays under the GitHub Actions token's
-  # 1,000 requests/hour; refreshes mostly return 304s, which don't use quota.
+  # GitHub API enrichment queue. The Databricks task applies the daily request budget.
+  # Authenticated 304 responses do not count toward GitHub's primary rate limit.
   enrichment_active_top_n: 800
   enrichment_refresh_top_n: 500
   enrichment_refresh_after_days: 7

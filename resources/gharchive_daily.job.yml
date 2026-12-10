@@ -1,8 +1,5 @@
-# Lakeflow Job: the whole daily run, in order, on Databricks' scheduler (03:00 UTC).
-#   ingest_gharchive  new GH Archive hours -> landing volume          } run in parallel
-#   enrich_repos      queued repos from the GitHub REST API -> volume }
-#   refresh_pipeline  Lakeflow pipeline: bronze -> silver (+ SCD2 repo history)
-#   dbt_build         gold models, tests and source freshness checks
+# Lakeflow Job: ingest archive hours, publish rankings, enrich the ranked queue,
+# then publish metadata and refresh the dashboard in the same 03:00 UTC run.
 resources:
   jobs:
     gharchive_daily:
@@ -34,7 +31,28 @@ resources:
               - --repair-limit
               - "${var.archive_repair_hours}"
 
+        - task_key: refresh_pipeline
+          depends_on:
+            - task_key: ingest_gharchive
+          # Process any landed archive hours even if ingestion failed partway through.
+          run_if: ALL_DONE
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.gharchive_etl.id}
+
+        - task_key: dbt_build
+          depends_on:
+            - task_key: refresh_pipeline
+          environment_key: dbt
+          dbt_task:
+            project_directory: ../
+            profiles_directory: dbt_profiles/
+            commands:
+              - "dbt deps --target=${bundle.target}"
+              - 'dbt build --exclude tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}, enrich_max_requests: ${var.enrich_max_requests}}"'
+
         - task_key: enrich_repos
+          depends_on:
+            - task_key: dbt_build
           environment_key: ingestion
           max_retries: 1
           min_retry_interval_millis: 60000
@@ -51,29 +69,34 @@ resources:
               - --max-requests
               - "${var.enrich_max_requests}"
 
-        - task_key: refresh_pipeline
+        - task_key: refresh_repo_metadata
           depends_on:
-            - task_key: ingest_gharchive
+            - task_key: dbt_build
             - task_key: enrich_repos
-          # Process whatever landed even if one ingestion task failed. The failed task still
-          # fails the run, so the failure email goes out.
-          run_if: ALL_DONE
+          # A successful dbt build is required. Publish landed batches even if GitHub fetches failed.
+          run_if: AT_LEAST_ONE_SUCCESS
           pipeline_task:
             pipeline_id: ${resources.pipelines.gharchive_etl.id}
 
-        - task_key: dbt_build
+        - task_key: dbt_refresh_metadata
           depends_on:
-            - task_key: refresh_pipeline
+            - task_key: refresh_repo_metadata
           environment_key: dbt
           dbt_task:
             project_directory: ../
             profiles_directory: dbt_profiles/
             commands:
               - "dbt deps --target=${bundle.target}"
-              - 'dbt build --exclude tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}, enrich_max_requests: ${var.enrich_max_requests}}"'
+              - 'dbt build --select stg_gharchive__repo_fetches+ stg_gharchive__repo_history+ --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}, enrich_max_requests: ${var.enrich_max_requests}}"'
               # Fails the run if no new data has arrived, e.g. GH Archive stopped publishing.
               - 'dbt source freshness --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
               - 'dbt test --select tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
+
+        - task_key: refresh_dashboard
+          depends_on:
+            - task_key: dbt_refresh_metadata
+          dashboard_task:
+            dashboard_id: ${resources.dashboards.gharchive_insights.id}
 
       environments:
         - environment_key: ingestion
