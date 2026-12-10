@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
@@ -65,20 +66,38 @@ def verify_draft(client, board):
         source = next(w["widget"] for w in pages["overview"] if w["widget"]["name"] == "w_trending")
         source_query = source["queries"][0]["query"]
         assert any(f["expression"] == "MAX(`stars_in_window`)" for f in source_query["fields"])
-        for item in pages["repo_detail"]:
-            query = item["widget"]["queries"][0]["query"]
-            assert query["datasetName"] == source_query["datasetName"]
+        widgets = {i["widget"]["name"]: i["widget"] for i in pages["repo_detail"]}
+        picker = widgets["w_repo_pick"]
+        choices, selection = (q["query"] for q in picker["queries"])
+        assert choices["datasetName"] == source_query["datasetName"] == "ds_repo_choices"
+        assert choices["fields"][0]["expression"] == source_query["fields"][0]["expression"]
+        assert selection["parameters"][0]["keyword"] == "repository"
+        for name in ("w_repo_summary", "w_repo_timeline"):
+            assert widgets[name]["queries"][0]["query"]["datasetName"] == selection["datasetName"]
     finally:
         client.lakeview.trash(draft.dashboard_id)
 
 
+def repository_parameter(value=None):
+    return [StatementParameterListItem(name="repository", type="STRING", value=value)]
+
+
 def verify_production(client, resources, released_datasets):
     dashboard_id = resources["dashboards"]["gharchive_insights"]["id"]
-    warehouse_id = client.lakeview.get_published(dashboard_id).warehouse_id
+    published = client.lakeview.get_published(dashboard_id)
+    warehouse_id = published.warehouse_id
     if not warehouse_id:
         raise ValueError("The published dashboard has no SQL warehouse")
 
-    board = json.loads(client.lakeview.get(dashboard_id).serialized_dashboard)
+    # Lakeview exposes definition JSON on the draft and only revision metadata on the publication.
+    draft = client.lakeview.get(dashboard_id)
+    if not published.revision_create_time or not draft.update_time:
+        raise ValueError("Cannot verify the published dashboard revision without both timestamps")
+    if datetime.fromisoformat(draft.update_time) > datetime.fromisoformat(
+        published.revision_create_time
+    ):
+        raise ValueError("The dashboard draft is newer than its published revision")
+    board = json.loads(draft.serialized_dashboard)
     datasets = {d["name"]: d for d in board["datasets"]}
     page = next(p for p in board["pages"] if p["name"] == "repo_detail")
     names = {
@@ -102,13 +121,42 @@ def verify_production(client, resources, released_datasets):
         rows = run_dataset(
             client,
             saved,
-            [],
+            repository_parameter() if name == "ds_trending" else [],
             catalog=catalog,
             schema=schema,
             warehouse_id=warehouse_id,
             row_limit=1,
         )
         print(f"Repo drill-down: {name} succeeded in {catalog}.{schema} (sample rows: {len(rows)})")
+
+
+def verify_repository_identity(query, datasets):
+    def with_fixture(name, tables, parameters):
+        dataset = datasets[name]
+        sql = [f"with {tables}\nselect * from (", *dataset["queryLines"], ")"]
+        return query({**dataset, "queryLines": sql}, parameters)
+
+    # Two IDs share a name, and the first ID also changes its name.
+    facts = """fct_repo_daily_activity(repo_id, repo_name, event_date, pull_requests_merged,
+        pull_requests_opened, bot_events, total_events, unique_human_actors) as (
+        values (1, 'org/old', date '2026-01-01', 70, 1, 0, 70, 1),
+               (1, 'org/new', date '2026-01-02', 60, 1, 0, 60, 1),
+               (2, 'org/old', date '2026-01-02', 10, 1, 0, 10, 1))"""
+    leaderboard = with_fixture("ds_automation", facts, [])
+    assert {(r["repo_id"], r["repo_name"], r["prs_merged"]) for r in leaderboard} == {
+        ("1", "org/new", "130"),
+        ("2", "org/old", "10"),
+    }, leaderboard
+    for fixture_id, expected in ((1, "No language"), (2, "Not enriched yet")):
+        metadata = (
+            f"dim_repo as (select {fixture_id}L as repo_id, cast(null as string) as language)"
+        )
+        for name, parameters in (
+            ("ds_repo_choices", []),
+            ("ds_trending", repository_parameter("1")),
+        ):
+            rows = with_fixture(name, metadata, parameters)
+            assert {row["language"] for row in rows} == {expected}, (name, rows)
 
 
 def main(phase):
@@ -129,6 +177,7 @@ def main(phase):
     )
     if phase == "initial":
         verify_draft(client, board)
+        verify_repository_identity(query, datasets)
     date = StatementParameterListItem(name="report_date", type="DATE", value="2026-01-14")
     rows = query(datasets["ds_backfill"], [date])
     assert sum(int(row["hours"]) for row in rows) == 336, rows
@@ -143,10 +192,16 @@ def main(phase):
     assert budget["trending_without_metadata"] == budget["waiting_in_queue"] == "0", budget
     assert not query(datasets["ds_metadata_backlog"], [])
 
-    timeline = query(datasets["ds_trending"], [])
+    (choice,) = query(datasets["ds_repo_choices"], [])
+    assert choice["repo"] == "demo/repo #1", choice
+    timeline = query(datasets["ds_trending"], repository_parameter())
     by_day = {r["detail_date"]: r for r in timeline}
     assert len(timeline) == len(by_day) == 31, timeline
     assert {r["repo"] for r in timeline} == {"01. demo/repo"}, timeline
+    for label in (choice["repo"], "name/before-transfer #1", "01. demo/repo"):
+        filtered = query(datasets["ds_trending"], repository_parameter(label))
+        assert {r["detail_date"] for r in filtered} == set(by_day), label
+    assert not query(datasets["ds_trending"], repository_parameter("missing/repo #999"))
     assert {r["stars_in_window"] for r in timeline} == {"168"}, timeline
     assert by_day["2026-01-02"]["daily_stars"] == (None if phase == "initial" else "24"), by_day
     assert by_day["2026-01-07"]["attribute_changes"] is None, by_day
@@ -164,6 +219,8 @@ def main(phase):
         assert len(dates) == 1 and latest["entry_status"] == "No prior snapshot", history
         assert not climbers and latest["places_climbed"] is None, latest
     else:
+        old = query(datasets["ds_trending"], repository_parameter("02. old/repo"))
+        assert {r["repo_id"] for r in old} == {"1"} and len(old) == len(timeline), old
         assert set(dates) == {"2026-01-11", "2026-01-14"}, history
         assert latest["entry_status"] == "New to top 20" and latest["days_in_top_20"] == "2", latest
         assert len(climbers) == 1 and climbers[0]["places_climbed"] == "20", climbers

@@ -123,6 +123,12 @@ def slim_file(src: Path, dst: Path, event_types: frozenset[str] | None = None) -
             except orjson.JSONDecodeError:
                 stats.bad_lines += 1
                 continue
+            if not isinstance(event, dict) or any(
+                event.get(key) is not None and not isinstance(event[key], dict)
+                for key in ("actor", "repo", "org")
+            ):
+                stats.bad_lines += 1
+                continue
             stats.events_in += 1
             if event_types and event.get("type") not in event_types:
                 continue
@@ -179,8 +185,15 @@ def ingest_hour(
         # A subset must never satisfy the daily job's full-hour existence check.
         selection = hashlib.sha256(orjson.dumps(sorted(event_types))).hexdigest()[:16]
         rel_path = f"filtered/{selection}/{rel_path}"
-    if sink.exists(rel_path):
-        return "skipped", None
+    size = sink.file_size(rel_path)
+    if size is not None:
+        if event_types:
+            return "skipped", None
+        if size == 0:
+            raise ValueError(f"{key}: landed file has no gzip header")
+        # An empty gzip produces no bronze rows. Recover its zero count after a lost receipt.
+        with sink.open_read(rel_path) as raw_file, gzip.GzipFile(fileobj=raw_file) as archive:
+            return "skipped", None if archive.read(1) else 0
 
     raw = workdir / f"{key}.raw.json.gz"
     slim = workdir / f"{key}.json.gz"
@@ -345,7 +358,8 @@ def main(argv: list[str] | None = None) -> int:
         continuous_from = start
         # Least recently tried first, so an unpublished hour cannot starve newer gaps.
         sql = (
-            "select cast(source_hour as string) from {table} where state = 'missing' "
+            "select cast(source_hour as string) from {table} where (state = 'missing' "
+            "or (state = 'landed' and rows_written is null and bronze_rows is null)) "
             f"and source_hour < cast('{start:%Y-%m-%d %H:00:00}' as timestamp_ntz) "
             f"order by last_attempt_at nulls first, source_hour limit {args.repair_limit}"
         )

@@ -7,7 +7,7 @@ for a retry.
 
 - Conditional requests: when the queue has a repo's ETag, the request sends If-None-Match. A 304
   reply means nothing changed, and GitHub doesn't count it against the rate limit.
-- Renamed repos redirect to their new name. Deleted or private repos (404) and blocked repos
+- Repos are fetched by their immutable GitHub ID. Deleted or private repos (404) and blocked repos
   (403/451) are recorded with their status.
 - The job watches `x-ratelimit-remaining` and stops early when quota runs low, leaving the rest
   of the queue for the next run.
@@ -153,10 +153,13 @@ def make_client(token: str | None, transport: httpx.BaseTransport | None = None)
 def _is_rate_limited(resp: httpx.Response) -> bool:
     # A 403 can also mean "this repo is blocked", so only treat it as a rate limit when GitHub
     # says so: quota exhausted, a retry-after header, or a secondary-limit message in the body.
-    return resp.status_code in (403, 429) and (
-        resp.headers.get("retry-after") is not None
-        or resp.headers.get("x-ratelimit-remaining") == "0"
-        or "rate limit" in resp.text.lower()
+    return resp.status_code == 429 or (
+        resp.status_code == 403
+        and (
+            resp.headers.get("retry-after") is not None
+            or resp.headers.get("x-ratelimit-remaining") == "0"
+            or "rate limit" in resp.text.lower()
+        )
     )
 
 
@@ -165,7 +168,7 @@ def fetch_repo(client: httpx.Client, item: QueueItem, attempts: int = 3) -> http
     headers = {"If-None-Match": item.etag} if item.etag else {}
     for attempt in range(1, attempts + 1):
         try:
-            resp = client.get(f"/repos/{item.repo_name}", headers=headers)
+            resp = client.get(f"/repositories/{item.repo_id}", headers=headers)
         except httpx.TransportError as exc:
             if attempt == attempts:
                 raise
@@ -173,7 +176,8 @@ def fetch_repo(client: httpx.Client, item: QueueItem, attempts: int = 3) -> http
             time.sleep(2**attempt)
             continue
         if _is_rate_limited(resp):
-            retry_after = int(resp.headers.get("retry-after", "0") or 0)
+            retry_header = resp.headers.get("retry-after", "")
+            retry_after = int(retry_header) if retry_header.isdecimal() else 0
             if 0 < retry_after <= 60 and attempt < attempts:
                 log.warning("Secondary rate limit, waiting %ss", retry_after)
                 time.sleep(retry_after)
@@ -228,13 +232,20 @@ def run(
 
         fetched_at = datetime.now(UTC).isoformat(timespec="microseconds")
         status = STATUS_NAMES.get(resp.status_code, "error")
-        counts[status] += 1
         if resp.status_code != 304:
             spent += 1
         if status == "error":
             log.error("%s: unexpected HTTP %s", item.repo_name, resp.status_code)
         else:
-            records.append(to_record(item, resp, fetched_at))
+            record = to_record(item, resp, fetched_at)
+            if status == "ok" and record["repo"]["id"] != item.repo_id:
+                log.error(
+                    "Requested repo ID %s, GitHub returned %s", item.repo_id, record["repo"]["id"]
+                )
+                status = "error"
+            else:
+                records.append(record)
+        counts[status] += 1
 
         remaining = resp.headers.get("x-ratelimit-remaining")
         if remaining is not None and int(remaining) <= reserve:
@@ -268,7 +279,9 @@ def completed_today(sink: Sink, started: datetime) -> tuple[set[int], int]:
             for line in stream:
                 row = orjson.loads(line)
                 if row["http_status"] in STATUS_NAMES:
-                    completed.add(row["repo_id"])
+                    # Older name-based requests could resolve to a different repository.
+                    returned_id = (row.get("repo") or {}).get("id")
+                    completed.add(returned_id if returned_id is not None else row["repo_id"])
                     spent += row["http_status"] != 304
     return completed, spent
 
