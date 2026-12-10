@@ -1,2 +1,2 @@
 # Only needed to run dbt from your own machine; the Databricks job installs its own copy.
-dbt-databricks>=1.11,<2.0
+dbt-databricks>=1.12,<2.0

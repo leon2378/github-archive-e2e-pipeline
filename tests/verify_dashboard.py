@@ -245,6 +245,14 @@ def main(phase):
         warehouse_id=os.environ["DBT_WAREHOUSE_ID"],
     )
     initial = phase == "initial"
+    (kpis,) = query(datasets["ds_kpis"], [])
+    assert int(kpis["total_events"]) == (338 if initial else 339), kpis
+    assert int(kpis["stars"]) == (335 if initial else 336), kpis
+    assert (kpis["active_repos"], kpis["prs_merged"], kpis["releases"]) == ("1", "2", "0")
+    assert float(kpis["bot_share_pct"]) == 0, kpis
+    daily_prs = query(datasets["ds_prs"], [])
+    assert daily_prs and all(int(row["pull_requests"]) == 0 for row in daily_prs), daily_prs
+    assert "2026-01-15" not in {row["event_date"] for row in daily_prs}
     if initial:
         verify_draft(client, board)
         verify_repository_identity(query, datasets)

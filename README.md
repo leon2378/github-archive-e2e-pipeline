@@ -256,14 +256,28 @@ need the original archive file to distinguish a merge from an ordinary close.
 | `int_repo_latest_fetch` | intermediate | repo: last check, ETag, availability, metrics | dbt view |
 | `dim_repo` | gold | repo (current version) | dbt table |
 | `fct_repo_daily_activity` | gold | repo × day | dbt incremental (merge) |
+| `metric_repo_activity` | gold | measures by UTC date and repository ID | Unity Catalog metric view |
 | `fct_hourly_activity` | gold | day × hour × event type | dbt incremental (merge) |
 | `fct_repo_snapshot_daily` | gold | repo × day (periodic snapshot) | dbt table |
 | `rpt_trending_repos` | gold | one row per trending repo | dbt table |
 | `rpt_trending_languages` | gold | language | dbt table |
-| `ops_repo_enrichment_queue` | ops | repo to fetch on the next run | dbt table |
+| `ops_repo_enrichment_queue` | ops | repository eligible for the current run’s API fetch | dbt table |
 
 Bronze and silver live in `workspace.gharchive`; dbt writes gold to `workspace.gharchive_gold`.
 The dev target uses `gharchive_dev` and `gharchive_dev_gold`.
+
+The overview KPIs and daily pull-request chart query `metric_repo_activity`. Its active
+repository count deduplicates IDs across the selected dates. Bot share divides the total
+number of bot events by all events in the selection. For example, this query returns weekly
+stars and active repositories:
+
+```sql
+SELECT date_trunc('WEEK', event_date) AS week,
+       MEASURE(stars) AS stars, MEASURE(active_repos) AS active_repos
+FROM workspace.gharchive_gold.metric_repo_activity
+GROUP BY date_trunc('WEEK', event_date)
+ORDER BY week;
+```
 
 ## Repository layout
 
@@ -463,8 +477,5 @@ The whole project runs on the free tier, which shaped a few of the choices above
 
 - **Fresher data:** run the job every few hours instead of daily, now that ingestion is part of
   it (budget permitting: Free Edition has daily compute quotas).
-- **More Spark tests:** extend local transformation coverage to repository metadata and its history.
 - **Streaming:** add a real-time source such as the Bluesky Jetstream firehose.
 - **LLM enrichment:** classify trending repos by topic with `ai_query()`.
-- **Metric views:** define "stars", "active repos" and similar metrics once, in Unity Catalog
-  metric views.
