@@ -12,9 +12,8 @@ models:
     description: Latest complete UTC date and coverage of both trending windows.
   - name: ops_repo_enrichment_queue
     description: >
-      Prioritised list of repos for the next GitHub API enrichment run. Read by
-      ingestion/github_repos.py, which fetches from the top until the queue or its API quota
-      runs out.
+      Prioritised list of repos from the current reporting window. The daily job reads it
+      after building rankings and gives trending repos without metadata the first requests.
     columns:
       - name: priority
         description: 1 = fetch first.
@@ -50,9 +49,9 @@ unit_tests:
         - { as_of_date: "2026-09-21", current_hours: 48, prior_hours: 47, expected_hours: 48, current_complete: true, prior_complete: false }
   - name: queue_prioritises_dedupes_skips_unavailable_and_refreshes_stale_repos
     description: >
-      Trending first, then the most active (by humans, latest day only, bots skipped, capped),
-      then stale known repos. A repo in several groups appears once, in its best group. Repos
-      found missing recently are skipped. Known repos use their current name and saved ETag.
+      Trending repos without metadata get the first requests, then other trending repos,
+      identity repairs, the most active repos, and stale refreshes. Repos in several groups
+      appear once. Recently unavailable repos are skipped. Known repos use their saved ETag.
     model: ops_repo_enrichment_queue
     overrides:
       vars:
@@ -76,6 +75,7 @@ unit_tests:
         rows:
           - { trending_rank: 1, repo_id: 10, repo_name: "a/trend" }
           - { trending_rank: 2, repo_id: 60, repo_name: "f/gone" }
+          - { trending_rank: 3, repo_id: 15, repo_name: "a/new" }
       - input: ref('dim_repo')
         rows:
           - { repo_id: 10, full_name: "a/trend-renamed" }
@@ -96,7 +96,8 @@ unit_tests:
           - { repo_id: 80, last_checked_at: "2026-09-24 00:00:00", latest_outcome: "ok", is_available: true, last_etag: '"e80"' }
     expect:
       rows:
-        - { priority: 1, repo_id: 10, repo_name: "a/trend-renamed", reason: "trending", etag: '"e10"' }
-        - { priority: 2, repo_id: 90, repo_name: "i/reused", reason: "identity_repair", etag: null }
-        - { priority: 3, repo_id: 20, repo_name: "b/busy", reason: "most_active", etag: '"e20"' }
-        - { priority: 4, repo_id: 70, repo_name: "g/stale", reason: "refresh", etag: '"e70"' }
+        - { priority: 1, repo_id: 15, repo_name: "a/new", reason: "trending", etag: null }
+        - { priority: 2, repo_id: 10, repo_name: "a/trend-renamed", reason: "trending", etag: '"e10"' }
+        - { priority: 3, repo_id: 90, repo_name: "i/reused", reason: "identity_repair", etag: null }
+        - { priority: 4, repo_id: 20, repo_name: "b/busy", reason: "most_active", etag: '"e20"' }
+        - { priority: 5, repo_id: 70, repo_name: "g/stale", reason: "refresh", etag: '"e70"' }

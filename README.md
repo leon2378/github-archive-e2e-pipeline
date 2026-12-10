@@ -2,12 +2,11 @@
 
 [![CI/CD](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml)
 
-**What is the world building right now?** This project is an end-to-end lakehouse pipeline on
-Databricks. It turns every public GitHub event from [GH Archive](https://www.gharchive.org)
-(1.3–3 million a day: pushes, pull requests, stars, forks and releases) into trending-repo
-rankings and activity analytics. The repos that matter are enriched from the GitHub REST API
-(language, topics, license, age), and their attributes are tracked over time as a Type 2 slowly
-changing dimension.
+This Databricks lakehouse pipeline turns public GitHub events from GH Archive into repository
+rankings and activity reports. It checks archive coverage by UTC hour, fetches repository
+metadata such as language, topics and license from the GitHub REST API, and tracks attribute
+changes in a Type 2 slowly changing dimension. The AI/BI dashboard publishes the results.
+[GH Archive](https://www.gharchive.org)
 
 ![Published overview showing activity totals, the 8 December reporting date and 168 of 168 hours in both ranking windows](docs/images/dashboard.png)
 
@@ -87,32 +86,21 @@ rows. In `fct_hourly_activity`, the latest event hour was also 01:00 UTC, with
 ## Architecture
 
 ```mermaid
-flowchart LR
-    subgraph DBX["Databricks Free Edition: one Lakeflow Job, daily 03:00 UTC"]
-        ING["ingest_gharchive<br/>slim + land"] --> VOL[("UC volume<br/>landing")]
-        ENR["enrich_repos<br/>works the queue"] --> VOL
-        VOL -->|"Auto Loader<br/>events/"| BR["bronze_events"]
-        BR -->|"expectations"| SI["silver_events"]
-        VOL -->|"Auto Loader<br/>repos/"| BRR["bronze_repos"]
-        BRR --> SRF["silver_repo_fetches"]
-        BRR -->|"AUTO CDC<br/>SCD Type 2"| SRH["silver_repo_history"]
-        SRF -->|dbt| DIM["dim_repo<br/>fct_repo_snapshot_daily"]
-        SRH -->|dbt| DIM
-        SI -->|dbt| GOLD["fct_repo_daily_activity<br/>fct_hourly_activity<br/>rpt_trending_repos<br/>rpt_trending_languages"]
-        DIM --> GOLD
-        GOLD --> DASH["AI/BI dashboard<br/>+ Ask Genie"]
-        GOLD -->|dbt| Q["ops_repo_enrichment_queue"]
-        Q -.->|"next run's<br/>fetch list"| ENR
-    end
-    GHA["GH Archive<br/>hourly JSON"] --> ING
-    API["GitHub REST API<br/>repo metadata"] -->|"conditional requests<br/>(ETags)"| ENR
-    GIT["GitHub repo"] -->|"GitHub Actions CI/CD<br/>test + deploy"| DBX
+flowchart TD
+    ARCHIVE["GH Archive"] --> EVENTS["Event ingestion and bronze/silver processing"]
+    EVENTS --> RANKINGS["dbt activity models and rankings"]
+    RANKINGS --> QUEUE["Repository enrichment queue"]
+    API["GitHub REST API"] --> ENRICH["Repository metadata ingestion"]
+    QUEUE --> ENRICH
+    ENRICH --> HISTORY["Bronze/silver metadata and Type 2 history"]
+    HISTORY --> METADATA["dbt metadata models"]
+    RANKINGS --> DASHBOARD["AI/BI dashboard"]
+    METADATA --> DASHBOARD
 ```
 
-The Lakeflow pipeline in production, with two Auto Loader flows. Events: `bronze_events` →
-`silver_events` (2M rows in this run). Repos: `bronze_repos` → `silver_repo_fetches` (the fetch
-log, with expectations) and, through the `repo_snapshots` view, `silver_repo_history` (SCD Type 2
-via `AUTO CDC`, 834 repos upserted).
+In the earlier production run shown below, `silver_events` processed 2 million rows.
+The repository flow records API responses in `silver_repo_fetches` and uses `AUTO CDC` to
+maintain `silver_repo_history`. This run updated 834 repositories.
 
 ![Lakeflow pipeline graph](docs/images/pipeline_graph.png)
 
@@ -125,7 +113,7 @@ via `AUTO CDC`, 834 repos upserted).
 | Processing | **Auto Loader** + **Lakeflow Spark Declarative Pipelines** (PySpark, serverless), **AUTO CDC** for SCD Type 2 |
 | Data quality | Pipeline **expectations**, **dbt** data and singular tests, dbt **unit tests**, source freshness |
 | Transformation | **dbt** (dbt-databricks) on a serverless SQL warehouse |
-| Orchestration | **Lakeflow Jobs** runs ingestion and enrichment in parallel, then refreshes the pipeline and runs dbt on the same schedule |
+| Orchestration | **Lakeflow Jobs** builds rankings, enriches the new queue and refreshes the AI/BI dashboard in one daily run |
 | Infra as code / CI/CD | **Declarative Automation Bundles** (formerly Asset Bundles) + GitHub Actions |
 | Serving | **AI/BI dashboard** + **Genie** (natural-language questions over the gold tables) |
 | Tooling | venv or conda, pip, **ruff**, **pytest** |
@@ -172,10 +160,11 @@ The key choices, and the trade-offs behind them.
   a Lakeflow pipeline, which has Auto Loader, streaming and expectations built in. Gold lives in
   dbt, where business logic is plain SQL that is version-controlled, tested, and portable to
   other warehouses.
-- **Enrichment driven by a dbt queue.** Which repos are worth an API call (trending, most active,
-  stale refreshes) is decided by a dbt model, versioned and unit-tested with the rest of the SQL.
-  The Python job just works the queue from the top, so business rules never hide in extraction
-  code.
+- **Enrichment driven by a dbt queue.** The daily job builds the activity models, rankings and
+  queue before calling the API. Trending repositories without metadata get the first requests.
+  Other trending repositories, identity repairs, active repositories and stale refreshes follow.
+  Production allows up to 1,500 quota-consuming fetches per UTC day, using landed receipts to
+  share the budget across retries.
 - **Conditional requests to stay within quota.** A read-only GitHub token, kept in a Databricks
   secret scope, allows 5,000 requests an hour. The queue carries each repo's last ETag, and a
   repo that hasn't changed answers 304, which doesn't count against the limit, so re-checking it
@@ -192,9 +181,10 @@ The key choices, and the trade-offs behind them.
   availability and last-checked times instead.
 - **Stable keys.** Facts join to `dim_repo` on `repo_id`, which survives renames and ownership
   transfers. Names are for display only.
-- **An accepted one-day lag.** A repo that starts trending today is enriched on the next run, so
-  it shows as "not enriched yet" for a day. Running the pipeline a second time after enrichment
-  would remove the lag but double the daily compute.
+- **Same-day enrichment.** A second incremental Lakeflow pass loads the fetches that landed.
+  dbt then updates the repository dimension, snapshots, and reports that use metadata. The
+  final task refreshes the published dashboard after the data checks pass. Repositories still
+  waiting on API quota or a successful fetch appear in the enrichment backlog.
 - **Quality gates at two layers.** Pipeline expectations drop invalid rows and flag unknown event
   types and HTTP statuses, with results in the pipeline UI. dbt tests enforce grain and value
   ranges; unit tests check the trending, language, snapshot, dimension and queue logic against
@@ -304,7 +294,8 @@ docs/                           dashboard and pipeline screenshots, dashboard PD
 1. Create a free account at [Databricks Free Edition](https://www.databricks.com/learn/free-edition).
 2. Create a Databricks personal access token for GitHub Actions (CI/CD): **Settings → Developer →
    Access tokens**. Copy it right away. Databricks shows it only once.
-3. Install the Databricks CLI (Windows shown; on macOS/Linux use Homebrew or the curl installer):
+3. Install Databricks CLI 0.248 or newer for the dashboard task. On macOS, use Homebrew. On Linux,
+   use the Databricks CLI installer. On Windows, use the command below.
    ```powershell
    winget install Databricks.DatabricksCLI
    ```
@@ -344,15 +335,15 @@ docs/                           dashboard and pipeline screenshots, dashboard PD
 # Create the dev schema, landing volume, pipeline and job
 databricks bundle deploy -t dev
 
-# Run the whole job: ingest the last 3 hours of GH Archive, enrich up to 50 queued repos, run the
-# pipeline, then dbt. Dev runs are kept small to save Free Edition's daily compute quota.
+# Run the daily job with a 3-hour ingestion lookback and a 50-request enrichment budget.
 databricks bundle run gharchive_daily -t dev
 ```
 
 The enrichment queue needs one complete UTC day of input. For a fresh dev workspace, set
 `BUNDLE_VAR_ingest_lookback_hours=48` for the initial job runs if quota permits, or backfill a
-complete day into the dev landing volume. The first complete day builds the most-active queue,
-and the next job processes it. The default three-hour dev run is an ingestion smoke test.
+complete day into the dev landing volume. The first complete day builds the most-active queue
+and the same job processes it. A full seven-day window is needed to rank trending repositories.
+The default three-hour dev run is an ingestion smoke test.
 
 Want to see the ingestion without Databricks? Write to a local folder instead:
 `python -m ingestion.gharchive --start 2026-09-01T00 --end 2026-09-01T01 --output-dir data`
@@ -368,8 +359,9 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
    and page-to-dataset references. It runs each saved query once on the published warehouse
    against the production gold schema, including the repository and reporting-date parameters.
    A missing view or column fails the workflow. An empty ranking or backlog is a valid result.
-4. The prod job runs daily at 03:00 UTC: GH Archive ingestion, repo enrichment, the pipeline and
-   dbt, in that order. It emails you if anything fails.
+4. At 03:00 UTC, the production job ingests archive hours, refreshes the Lakeflow pipeline and
+   builds the rankings. It then fetches repository metadata, processes the landed records and
+   refreshes the published dashboard. Lakeflow emails you if a task fails.
 5. To backfill history, open **Manual backfill** in the Actions tab, click **Run workflow**, and
    enter a `start`/`end` range. The next daily run processes the backfilled files.
 6. If a change deletes or recreates a resource (for example, renaming one), CI stops at
@@ -384,7 +376,10 @@ The warehouse check creates 339 synthetic archive hours. One historical hour is 
 missing, so the dashboard can rank the 168-hour current window and leaves growth blank. CI then
 backfills the missing hour with one new event and one replay. The expected result is 339 unique
 events and 0% star growth across two complete windows. The check also upgrades legacy activity
-tables. It removes the schema created for that run when the checks finish.
+tables and exercises same-day enrichment. It verifies that a newly ranked repository enters the
+queue, then appears with its language and history after the metadata refresh updates the same
+reporting date. The enrichment budget and backlog reflect the new fetch. CI removes the temporary
+schema when the checks finish.
 
 ### 4. The dashboard
 
@@ -468,8 +463,6 @@ The whole project runs on the free tier, which shaped a few of the choices above
 
 - **Fresher data:** run the job every few hours instead of daily, now that ingestion is part of
   it (budget permitting: Free Edition has daily compute quotas).
-- **Same-day enrichment:** run the pipeline again after enrichment, so new trending repos get
-  their metadata the same day.
 - **More Spark tests:** extend local transformation coverage to repository metadata and its history.
 - **Streaming:** add a real-time source such as the Bluesky Jetstream firehose.
 - **LLM enrichment:** classify trending repos by topic with `ai_query()`.

@@ -244,7 +244,8 @@ def main(phase):
         schema=ci_schema(),
         warehouse_id=os.environ["DBT_WAREHOUSE_ID"],
     )
-    if phase == "initial":
+    initial = phase == "initial"
+    if initial:
         verify_draft(client, board)
         verify_repository_identity(query, datasets)
         verify_heatmap(query, datasets["ds_activity_heatmap"])
@@ -252,32 +253,51 @@ def main(phase):
     rows = query(datasets["ds_backfill"], [date])
     assert sum(int(row["hours"]) for row in rows) == 336, rows
     gaps = [(r["workflow_start"], r["workflow_end"]) for r in rows if r["workflow_start"]]
-    expected = [("2026-01-02T00", "2026-01-02T01")] if phase == "initial" else []
+    expected = [("2026-01-02T00", "2026-01-02T01")] if initial else []
     assert gaps == expected, rows
     assert all(int(r["hours"]) == 168 for r in rows if r["reporting_window"] == "Current")
 
     (budget,) = query(datasets["ds_budget"], [])
-    assert (budget["requests_used"], budget["not_modified"]) == ("4", "1"), budget
-    assert int(budget["requests_remaining"]) == int(budget["daily_limit"]) - 4, budget
-    assert budget["trending_without_metadata"] == budget["waiting_in_queue"] == "0", budget
-    assert not query(datasets["ds_metadata_backlog"], [])
+    requests_used = 4 if initial else 5
+    assert int(budget["requests_used"]) == requests_used and budget["not_modified"] == "1", budget
+    assert int(budget["requests_remaining"]) == int(budget["daily_limit"]) - requests_used, budget
+    expected_backlog = "1" if initial else "0"
+    assert budget["trending_without_metadata"] == budget["waiting_in_queue"] == expected_backlog
+    backlog = query(datasets["ds_metadata_backlog"], [])
+    if initial:
+        (waiting,) = backlog
+        assert waiting["repo_name"] == "demo/repo" and waiting["as_of_date"] == "2026-01-14"
+        assert waiting["queue_position"] == "1" and waiting["status"] == "Queued", waiting
+    else:
+        assert not backlog, backlog
+
+    languages = query(datasets["ds_languages"], [])
+    if initial:
+        assert not languages, languages
+    else:
+        (language,) = languages
+        assert language["language"] == "Python" and language["stars_in_window"] == "168", language
 
     (choice,) = query(datasets["ds_repo_choices"], [])
     assert choice["repo"] == "demo/repo #1", choice
     timeline = query(datasets["ds_trending"], repository_parameter())
     by_day = {r["detail_date"]: r for r in timeline}
-    assert len(timeline) == len(by_day) == 31, timeline
+    assert len(timeline) == len(by_day) == (30 if initial else 31), timeline
     assert {r["repo"] for r in timeline} == {"01. demo/repo"}, timeline
+    assert {r["language"] for r in timeline} == ({"Not enriched yet"} if initial else {"Python"})
     for label in (choice["repo"], "name/before-transfer #1", "01. demo/repo"):
         filtered = query(datasets["ds_trending"], repository_parameter(label))
         assert {r["detail_date"] for r in filtered} == set(by_day), label
     assert not query(datasets["ds_trending"], repository_parameter("missing/repo #999"))
     assert {r["stars_in_window"] for r in timeline} == {"168"}, timeline
-    assert by_day["2026-01-02"]["daily_stars"] == (None if phase == "initial" else "24"), by_day
+    assert by_day["2026-01-02"]["daily_stars"] == (None if initial else "24"), by_day
     assert by_day["2026-01-07"]["attribute_changes"] is None, by_day
-    assert by_day["2025-12-01"]["attribute_changes"].startswith("First seen: first/repo"), by_day
-    note = by_day["2026-01-14"]["attribute_changes"]
-    assert all(s in note for s in ("first/repo → demo/repo", "first → demo", "(none) → Python"))
+    if initial:
+        assert all(row["attribute_changes"] is None for row in timeline), timeline
+    else:
+        assert by_day["2025-12-01"]["attribute_changes"].startswith("First seen: first/repo")
+        note = by_day["2026-01-14"]["attribute_changes"]
+        assert all(s in note for s in ("first/repo → demo/repo", "first → demo", "(none) → Python"))
 
     history = query(datasets["ds_rank_history"], [])
     dates = {r["as_of_date"]: r for r in history}
@@ -285,7 +305,7 @@ def main(phase):
     assert len(history) == len(dates), history
     latest = dates["2026-01-14"]
     climbers = query(datasets["ds_climbers"], [])
-    if phase == "initial":
+    if initial:
         assert len(dates) == 1 and latest["entry_status"] == "No prior snapshot", history
         assert not climbers and latest["places_climbed"] is None, latest
     else:
