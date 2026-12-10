@@ -291,7 +291,7 @@ src/macros/                     dbt macro for late-arriving-data-safe incrementa
 src/dashboards/                 AI/BI dashboard definition (deployed per target)
 dbt_project.yml, packages.yml   dbt project config (package-lock.yml pins dbt_utils)
 dbt_profiles/profiles.yml       dbt connection profiles (job + local)
-tests/                          pytest suite for both ingestion jobs
+tests/                          ingestion, silver Spark transforms and dashboard checks
 requirements*.txt               Python dependencies (runtime, dev, local dbt)
 docs/                           dashboard and pipeline screenshots, dashboard PDF
 .github/workflows/              ci.yml (lint/test/validate/deploy), backfill.yml (manual backfills)
@@ -334,7 +334,9 @@ docs/                           dashboard and pipeline screenshots, dashboard PD
    conda activate gharchive
    pip install -r requirements-dev.txt
    ```
-7. Check everything works: `pytest` and `ruff check .`
+7. Install Java 17 or 21 and check that `java -version` works in the same shell. Run `pytest`
+   and `ruff check .`. The silver-event tests start a local Spark JVM and exercise malformed
+   inputs, numeric time-zone offsets, UTC midnight and the daylight-saving transition.
 
 ### 2. Deploy and run in dev
 
@@ -468,7 +470,7 @@ The whole project runs on the free tier, which shaped a few of the choices above
   it (budget permitting: Free Edition has daily compute quotas).
 - **Same-day enrichment:** run the pipeline again after enrichment, so new trending repos get
   their metadata the same day.
-- **Spark unit tests:** test the pipeline transformations locally with Databricks Connect.
+- **More Spark tests:** extend local transformation coverage to repository metadata and its history.
 - **Streaming:** add a real-time source such as the Bluesky Jetstream firehose.
 - **LLM enrichment:** classify trending repos by topic with `ai_query()`.
 - **Metric views:** define "stars", "active repos" and similar metrics once, in Unity Catalog
