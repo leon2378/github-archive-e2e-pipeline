@@ -42,7 +42,8 @@ def verify(client, resources):
             started = datetime.fromtimestamp(run.start_time / 1000, UTC).isoformat()
             duration = (run.end_time - run.start_time) / 1000
             print(
-                f"Scheduled run {run.run_id} at {started}: {run.state.result_state.value}, {duration:.1f}s"
+                f"Scheduled run {run.run_id} at {started}: "
+                f"{run.state.result_state.value}, {duration:.1f}s"
             )
             break
 
