@@ -5,13 +5,10 @@
       "displayName": "KPIs",
       "queryLines": [
         "select\n",
-        "  sum(total_events)                                   as total_events,\n",
-        "  count(distinct repo_id)                             as active_repos,\n",
-        "  sum(stars)                                          as stars,\n",
-        "  sum(pull_requests_merged)                           as prs_merged,\n",
-        "  sum(releases)                                       as releases,\n",
-        "  round(100 * sum(bot_events) / sum(total_events), 1) as bot_share_pct\n",
-        "from fct_repo_daily_activity"
+        "  measure(total_events) as total_events, measure(active_repos) as active_repos,\n",
+        "  measure(stars) as stars, measure(prs_merged) as prs_merged,\n",
+        "  measure(releases) as releases, measure(bot_share_pct) as bot_share_pct\n",
+        "from metric_repo_activity"
       ]
     },
     {
@@ -156,9 +153,9 @@
         "),\n",
         "daily as (\n",
         "  select event_date,\n",
-        "         sum(pull_requests_opened) as opened,\n",
-        "         sum(pull_requests_merged) as merged\n",
-        "  from fct_repo_daily_activity\n",
+        "         measure(prs_opened) as opened,\n",
+        "         measure(prs_merged) as merged\n",
+        "  from metric_repo_activity\n",
         "  where event_date in (select event_date from complete_days)\n",
         "  group by event_date\n",
         ")\n",

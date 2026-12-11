@@ -109,4 +109,4 @@ resources:
           spec:
             environment_version: "4"
             dependencies:
-              - dbt-databricks>=1.11.0,<2.0.0
+              - dbt-databricks>=1.12,<2.0

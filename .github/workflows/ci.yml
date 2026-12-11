@@ -148,14 +148,29 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: databricks/setup-cli@main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dbt.txt
+      - name: Prepare gold models used by the published dashboard
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          DBT_ACCESS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          DBT_PROFILES_DIR: dbt_profiles
+        run: |
+          export DBT_HOST="${DATABRICKS_HOST#https://}"
+          vars=$(databricks bundle validate -t prod -o json | jq -ec '{
+            catalog: .resources.schemas.gharchive.catalog_name,
+            pipeline_schema: .resources.schemas.gharchive.name,
+            warehouse_id: .resources.dashboards.gharchive_insights.warehouse_id
+          } | select(all(.[]; type == "string" and length > 0))')
+          dbt deps --target prod
+          dbt run --select tag:dashboard_release --target prod --vars "$vars"
       - run: databricks bundle deploy -t prod
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -r requirements.txt
       - name: Check every published dashboard dataset in production
         shell: bash
         env:
