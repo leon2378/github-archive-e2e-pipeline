@@ -113,7 +113,7 @@ maintain `silver_repo_history`. This run updated 834 repositories.
 | Processing | **Auto Loader** + **Lakeflow Spark Declarative Pipelines** (PySpark, serverless), **AUTO CDC** for SCD Type 2 |
 | Data quality | Pipeline **expectations**, **dbt** data and singular tests, dbt **unit tests**, source freshness |
 | Transformation | **dbt** (dbt-databricks) on a serverless SQL warehouse |
-| Orchestration | **Lakeflow Jobs** builds rankings, enriches the new queue and refreshes the AI/BI dashboard in one daily run |
+| Orchestration | **Lakeflow Jobs** refreshes archive activity every six hours and enriches the daily rankings at 03:00 UTC |
 | Infra as code / CI/CD | **Declarative Automation Bundles** (formerly Asset Bundles) + GitHub Actions |
 | Serving | **AI/BI dashboard** + **Genie** (natural-language questions over the gold tables) |
 | Tooling | venv or conda, pip, **ruff**, **pytest** |
@@ -375,7 +375,12 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
    A missing view or column fails the workflow. An empty ranking or backlog is a valid result.
 4. At 03:00 UTC, the production job ingests archive hours, refreshes the Lakeflow pipeline and
    builds the rankings. It then fetches repository metadata, processes the landed records and
-   refreshes the published dashboard. Lakeflow emails you if a task fails.
+   refreshes the published dashboard. At 09:00, 15:00 and 21:00 UTC, `gharchive_intraday`
+   calls the same job with a 12-hour lookback. These runs update the archive ledger, hourly
+   activity, overview facts and dashboard. The daily run handles older archive repairs,
+   rankings and repository API requests. Both schedules share one queued worker to serialize
+   writes to the landing volume, pipeline and gold tables. Dev schedules are paused.
+   Lakeflow emails you if a task fails.
 5. To backfill history, open **Manual backfill** in the Actions tab, click **Run workflow**, and
    enter a `start`/`end` range. The next daily run processes the backfilled files.
 6. If a change deletes or recreates a resource (for example, renaming one), CI stops at
@@ -475,7 +480,5 @@ The whole project runs on the free tier, which shaped a few of the choices above
 
 ## Future improvements
 
-- **Fresher data:** run the job every few hours instead of daily, now that ingestion is part of
-  it (budget permitting: Free Edition has daily compute quotas).
 - **Streaming:** add a real-time source such as the Bluesky Jetstream firehose.
 - **LLM enrichment:** classify trending repos by topic with `ai_query()`.
