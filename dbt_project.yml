@@ -19,6 +19,17 @@ vars:
   enrichment_refresh_top_n: 500
   enrichment_refresh_after_days: 7
   enrichment_recheck_unavailable_days: 30
+  topic_classifier_version: "2.0"
+  repo_topic_labels:
+    AI and machine learning: Model training, inference, agents and machine learning tools
+    Data and analytics: Databases, analytics, data pipelines and visualization
+    Developer tools: Editors, languages, testing and tools for writing software
+    Cloud and infrastructure: Deployment, networking, orchestration and system operations
+    Web and mobile: Web applications, mobile applications and their UI frameworks
+    Security: Security analysis, identity, privacy and defensive tooling
+    Games and media: Games, graphics, audio, video and creative applications
+    Education: Courses, tutorials, exercises and learning resources
+    Other: A project whose primary purpose does not fit the other categories
 
 models:
   gharchive:

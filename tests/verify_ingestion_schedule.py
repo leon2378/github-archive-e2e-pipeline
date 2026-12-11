@@ -2,6 +2,8 @@
 
 import json
 import sys
+from datetime import UTC, datetime
+from itertools import islice
 
 from databricks.sdk import WorkspaceClient
 
@@ -30,9 +32,20 @@ def verify(client, resources):
         assert (dependency.task_key, dependency.outcome) == ("daily_refresh", outcome), key
     assert {dep.task_key for dep in tasks["refresh_dashboard"].depends_on} == {
         "dbt_refresh_metadata",
-        "dbt_intraday",
+        "classify_repo_topics",
     }
+    (after_intraday,) = tasks["refresh_intraday_dashboard"].depends_on
+    assert after_intraday.task_key == "dbt_intraday"
     print("Verified live job schedules at 03:00, 09:00, 15:00 and 21:00 UTC.")
+    for run in islice(client.jobs.list_runs(job_id=worker_id, completed_only=True), 12):
+        if run.trigger and run.trigger.value == "PERIODIC":
+            started = datetime.fromtimestamp(run.start_time / 1000, UTC).isoformat()
+            duration = (run.end_time - run.start_time) / 1000
+            print(
+                f"Scheduled run {run.run_id} at {started}: "
+                f"{run.state.result_state.value}, {duration:.1f}s"
+            )
+            break
 
 
 if __name__ == "__main__":

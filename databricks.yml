@@ -28,6 +28,9 @@ variables:
   enrich_max_requests:
     description: Daily budget for quota-consuming repository fetches, shared across resumed runs.
     default: 1500
+  topic_daily_limit:
+    description: Maximum recorded AI topic classification attempts per UTC day. Set to zero to pause inference.
+    default: 25
   archive_repair_hours:
     description: Previously missed hours to retry in addition to the normal lookback.
     default: 24
@@ -43,6 +46,7 @@ targets:
       ingest_lookback_hours: 3
       archive_repair_hours: 0
       enrich_max_requests: 50
+      topic_daily_limit: 3
     presets:
       trigger_pause_status: PAUSED
       pipelines_development: true

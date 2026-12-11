@@ -227,6 +227,27 @@ def verify_heatmap(query, dataset):
     assert means == expected, rows
 
 
+def verify_topics(query, dataset, phase):
+    (report,) = query(dataset, [])
+    (counts,) = query(
+        {
+            "name": "topic_cache",
+            "queryLines": ["select count(*) as attempts from fct_repo_topic_attempts"],
+        },
+        [],
+    )
+    assert report["repo_id"] == "1", report
+    if phase == "initial":
+        assert counts["attempts"] == "0" and report["classification_status"] == "Awaiting metadata"
+    elif phase == "repaired":
+        assert counts["attempts"] == "1" and report["classification_status"] == "Classified", report
+        assert report["ai_topic"], report
+    else:
+        # Changed metadata invalidates the old label. Today's recorded attempt consumed the budget.
+        assert counts["attempts"] == "1" and report["classification_status"] == "Queued", report
+        assert report["ai_topic"] is None, report
+
+
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
     release = json.loads(board)
@@ -244,6 +265,9 @@ def main(phase):
         schema=ci_schema(),
         warehouse_id=os.environ["DBT_WAREHOUSE_ID"],
     )
+    verify_topics(query, datasets["ds_repo_topics"], phase)
+    if phase == "topic_changed":
+        return
     initial = phase == "initial"
     (kpis,) = query(datasets["ds_kpis"], [])
     assert int(kpis["total_events"]) == (338 if initial else 339), kpis

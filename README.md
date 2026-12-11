@@ -261,6 +261,8 @@ need the original archive file to distinguish a merge from an ordinary close.
 | `fct_repo_snapshot_daily` | gold | repo × day (periodic snapshot) | dbt table |
 | `rpt_trending_repos` | gold | one row per trending repo | dbt table |
 | `rpt_trending_languages` | gold | language | dbt table |
+| `rpt_repo_topics` | gold | current trending repository, AI topic and status | dbt view |
+| `fct_repo_topic_attempts` | gold | repository, classification input and UTC attempt date | dbt incremental (merge) |
 | `ops_repo_enrichment_queue` | ops | repository eligible for the current run’s API fetch | dbt table |
 
 Bronze and silver live in `workspace.gharchive`; dbt writes gold to `workspace.gharchive_gold`.
@@ -435,6 +437,17 @@ with the previous UTC date when a complete snapshot exists. Days in the top 20 c
 trending repos still waiting for metadata. Usage follows the ingestion receipt directory, including
 runs crossing midnight. Transient HTTP retries have no receipt and are outside this count.
 
+The **AI topics for trending repositories** table on the same page shows a single inferred topic
+per repository. After the daily metadata refresh, Databricks `ai_classify` uses the public
+description, GitHub topics, repository name and language to choose among nine categories.
+A repository with no description or GitHub topics is marked as having insufficient metadata.
+The job reuses a successful result while its input, taxonomy and classifier version match.
+Changed input returns the repository to the queue. An unsuccessful response can be retried
+on a later UTC date. `topic_daily_limit` defaults to 25 recorded attempts in production and
+three in dev. Set it to zero to pause inference. When a production deployment first creates the
+cache, it classifies at most one eligible repository within that budget. Dashboard queries read
+stored results.
+
 To open **Repo drill-down**, right-click a repository bar on **Overview** and choose **Drill to →
 Repo drill-down**, or pick a repository on the page. The timeline shows stars, forks, pull requests
 and bot share for the 30 UTC dates ending on the report, plus recorded name, owner and language changes
@@ -477,8 +490,3 @@ The whole project runs on the free tier, which shaped a few of the choices above
   time.
 - **Outbound internet limited to trusted domains.** GH Archive, the GitHub API and PyPI are all
   on the list (tested from serverless compute), so extraction runs inside the Lakeflow Job.
-
-## Future improvements
-
-- **Streaming:** add a real-time source such as the Bluesky Jetstream firehose.
-- **LLM enrichment:** classify trending repos by topic with `ai_query()`.

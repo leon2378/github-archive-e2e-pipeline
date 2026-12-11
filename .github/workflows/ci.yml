@@ -121,7 +121,13 @@ jobs:
           dbt build --select stg_gharchive__repo_fetches+ stg_gharchive__repo_history+ --target ci
           dbt test --select tag:archive_health --target ci
           dbt run-operation ci_assert_activity --target ci --args '{repaired: true}'
+          dbt run --select fct_repo_topic_attempts --target ci --vars '{classify_repo_topics: true, topic_daily_limit: 1}'
+          dbt run --select fct_repo_topic_attempts --target ci --vars '{classify_repo_topics: true, topic_daily_limit: 2}'
           python tests/verify_dashboard.py repaired
+          dbt run-operation ci_load_repos --target ci --args '{description: "A multiplayer game engine"}'
+          dbt run --select dim_repo --target ci
+          dbt run --select fct_repo_topic_attempts --target ci --vars '{classify_repo_topics: true, topic_daily_limit: 1}'
+          python tests/verify_dashboard.py topic_changed
       - name: Remove this run's dev schema
         if: always() && steps.create_schema.outcome == 'success'
         env:
@@ -160,11 +166,14 @@ jobs:
           DBT_PROFILES_DIR: dbt_profiles
         run: |
           export DBT_HOST="${DATABRICKS_HOST#https://}"
-          vars=$(databricks bundle validate -t prod -o json | jq -ec '{
+          vars=$(databricks bundle validate -t prod -o json | jq -ec '. as $bundle | {
             catalog: .resources.schemas.gharchive.catalog_name,
             pipeline_schema: .resources.schemas.gharchive.name,
             warehouse_id: .resources.dashboards.gharchive_insights.warehouse_id
-          } | select(all(.[]; type == "string" and length > 0))')
+          } | select(all(.[]; type == "string" and length > 0)) + {
+            bootstrap_repo_topics: true,
+            topic_daily_limit: (($bundle.variables.topic_daily_limit.value // $bundle.variables.topic_daily_limit.default // 0) | tonumber)
+          }')
           dbt deps --target prod
           dbt run --select tag:dashboard_release --target prod --vars "$vars"
       - run: databricks bundle deploy -t prod
