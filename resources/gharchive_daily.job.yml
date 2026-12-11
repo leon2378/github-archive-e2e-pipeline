@@ -124,9 +124,28 @@ resources:
               - 'dbt source freshness --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
               - 'dbt test --select tag:archive_health --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
 
+        - task_key: classify_repo_topics
+          depends_on:
+            - task_key: dbt_refresh_metadata
+          environment_key: dbt
+          dbt_task:
+            project_directory: ../
+            profiles_directory: dbt_profiles/
+            commands:
+              - "dbt deps --target=${bundle.target}"
+              - 'dbt run --select fct_repo_topic_attempts --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}, classify_repo_topics: true, topic_daily_limit: ${var.topic_daily_limit}}"'
+
         - task_key: refresh_dashboard
           depends_on:
             - task_key: dbt_refresh_metadata
+            - task_key: classify_repo_topics
+          # Checked gold data can still be published if the AI service is unavailable.
+          run_if: AT_LEAST_ONE_SUCCESS
+          dashboard_task:
+            dashboard_id: ${resources.dashboards.gharchive_insights.id}
+
+        - task_key: refresh_intraday_dashboard
+          depends_on:
             - task_key: dbt_intraday
           dashboard_task:
             dashboard_id: ${resources.dashboards.gharchive_insights.id}

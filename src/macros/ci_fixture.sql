@@ -91,7 +91,7 @@
     {% endcall %}
 {% endmacro %}
 
-{% macro ci_load_repos(enriched=true) %}
+{% macro ci_load_repos(enriched=true, description='A toolkit for training and evaluating neural networks') %}
     {% set schema = ci_fixture_schema() %}
     {% call statement('fixture_repo_receipts') %}
         create or replace view {{ schema }}.bronze_repos as
@@ -114,7 +114,8 @@
     {% call statement('fixture_history') %}
         create or replace view {{ schema }}.silver_repo_history as
         select 1L as repo_id, full_name, owner_login, 'User' as owner_type,
-            'Fixture repo' as description, cast(null as string) as homepage, language,
+            {{ dbt.string_literal(dbt.escape_single_quotes(description)) }} as description,
+            cast(null as string) as homepage, language,
             array('test') as topics, 'MIT' as license_spdx_id, false as is_fork,
             cast(null as string) as parent_full_name, is_archived, false as is_disabled,
             false as is_template, 'public' as visibility, 'main' as default_branch,
