@@ -1,0 +1,11 @@
+selectors:
+  - name: intraday_activity
+    description: Refresh the UTC archive ledger, current hourly activity and overview facts.
+    definition:
+      union:
+        - method: fqn
+          value: rpt_intraday_activity
+          parents: true
+        - method: fqn
+          value: fct_repo_daily_activity
+          parents: true

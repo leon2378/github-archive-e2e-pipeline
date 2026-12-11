@@ -62,7 +62,7 @@ jobs:
           changed=true
           if git cat-file -e "$BASE_SHA^{commit}" &&
              git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- src/models src/macros src/tests src/dashboards tests/verify_dashboard.py \
-               src/gharchive_etl dbt_profiles dbt_project.yml packages.yml package-lock.yml \
+               src/gharchive_etl dbt_profiles dbt_project.yml selectors.yml packages.yml package-lock.yml \
                ingestion/gharchive.py tests/fixtures/pull_request_events.jsonl requirements-dbt.txt .github/workflows/ci.yml; then
             changed=false
           fi
@@ -114,8 +114,8 @@ jobs:
           python tests/verify_dashboard.py initial
           dbt run-operation ci_seed_rank_history --target ci
           dbt run-operation ci_load_events --target ci --args "$(jq -c '.repaired = true' <<< "$pr_args")"
-          dbt run --select int_archive_file_loads int_events_by_id fct_repo_daily_activity fct_hourly_activity \
-            ops_archive_hours ops_archive_days ops_reporting_window rpt_trending_repos int_daily_ranking_snapshots --target ci
+          dbt run --selector intraday_activity --target ci
+          dbt run --select ops_archive_days ops_reporting_window rpt_trending_repos int_daily_ranking_snapshots --target ci
           # Simulate the metadata landing after a repo appears in the freshly built queue.
           dbt run-operation ci_load_repos --target ci
           dbt build --select stg_gharchive__repo_fetches+ stg_gharchive__repo_history+ --target ci
@@ -177,3 +177,8 @@ jobs:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: databricks bundle summary -t prod -o json | python tests/verify_dashboard.py production
+      - name: Verify the production ingestion schedules
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: databricks bundle summary -t prod -o json | python tests/verify_ingestion_schedule.py

@@ -1,10 +1,21 @@
 # Lakeflow Job: ingest archive hours, publish rankings, enrich the ranked queue,
 # then publish metadata and refresh the dashboard in the same 03:00 UTC run.
+# The intraday schedule calls this job with a smaller archive-only workload.
 resources:
   jobs:
     gharchive_daily:
       name: "[${bundle.target}] gharchive_daily"
       max_concurrent_runs: 1
+      queue:
+        enabled: true
+
+      parameters:
+        - name: refresh_mode
+          default: daily
+        - name: lookback_hours
+          default: "${var.ingest_lookback_hours}"
+        - name: repair_hours
+          default: "${var.archive_repair_hours}"
 
       schedule:
         quartz_cron_expression: "0 0 3 * * ?"
@@ -25,11 +36,11 @@ resources:
               - --volume-path
               - ${resources.volumes.landing.volume_path}
               - --lookback-hours
-              - "${var.ingest_lookback_hours}"
+              - "{{job.parameters.lookback_hours}}"
               - --repair-table
               - ${var.catalog}.${resources.schemas.gharchive.name}_gold.ops_archive_hours
               - --repair-limit
-              - "${var.archive_repair_hours}"
+              - "{{job.parameters.repair_hours}}"
 
         - task_key: refresh_pipeline
           depends_on:
@@ -39,9 +50,30 @@ resources:
           pipeline_task:
             pipeline_id: ${resources.pipelines.gharchive_etl.id}
 
-        - task_key: dbt_build
+        - task_key: daily_refresh
           depends_on:
             - task_key: refresh_pipeline
+          condition_task:
+            op: EQUAL_TO
+            left: "{{job.parameters.refresh_mode}}"
+            right: daily
+
+        - task_key: dbt_intraday
+          depends_on:
+            - task_key: daily_refresh
+              outcome: "false"
+          environment_key: dbt
+          dbt_task:
+            project_directory: ../
+            profiles_directory: dbt_profiles/
+            commands:
+              - "dbt deps --target=${bundle.target}"
+              - 'dbt run --selector intraday_activity --target=${bundle.target} --vars "{catalog: ${var.catalog}, pipeline_schema: ${resources.schemas.gharchive.name}, warehouse_id: ${var.warehouse_id}}"'
+
+        - task_key: dbt_build
+          depends_on:
+            - task_key: daily_refresh
+              outcome: "true"
           environment_key: dbt
           dbt_task:
             project_directory: ../
@@ -95,6 +127,7 @@ resources:
         - task_key: refresh_dashboard
           depends_on:
             - task_key: dbt_refresh_metadata
+            - task_key: dbt_intraday
           dashboard_task:
             dashboard_id: ${resources.dashboards.gharchive_insights.id}
 
@@ -110,3 +143,23 @@ resources:
             environment_version: "4"
             dependencies:
               - dbt-databricks>=1.12,<2.0
+
+    gharchive_intraday:
+      name: "[${bundle.target}] gharchive_intraday"
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      schedule:
+        quartz_cron_expression: "0 0 9,15,21 * * ?"
+        timezone_id: UTC
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      tasks:
+        - task_key: refresh_activity
+          run_job_task:
+            job_id: ${resources.jobs.gharchive_daily.id}
+            job_parameters:
+              refresh_mode: intraday
+              lookback_hours: "12"
+              repair_hours: "0"
