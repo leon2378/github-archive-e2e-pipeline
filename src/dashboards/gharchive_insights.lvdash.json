@@ -345,6 +345,48 @@
         "select repo_id, trending_rank, repo_name, ai_topic, classification_status\n",
         "from rpt_repo_topics order by trending_rank"
       ]
+    },
+    {
+      "name": "ds_archive_health",
+      "displayName": "Archive coverage and delay",
+      "queryLines": [
+        "with summary as (\n",
+        "    select max(case when state in ('loaded', 'empty') then source_hour end) as latest,\n",
+        "        count_if(state = 'missing') as missing_hours,\n",
+        "        count_if(state = 'landed') as waiting_hours\n",
+        "    from ops_archive_hours\n",
+        ")\n",
+        "select cast(latest as string) as latest_hour,\n",
+        "    case when latest is not null then greatest(0, timestampdiff(hour, latest + interval 1 hour,\n",
+        "        timestampadd(hour, utc_hour, cast(utc_date as timestamp_ntz)))) end as lag_hours,\n",
+        "    missing_hours, waiting_hours\n",
+        "from summary cross join ops_utc_clock"
+      ]
+    },
+    {
+      "name": "ds_worker_runs",
+      "displayName": "Worker runs and task outcomes",
+      "queryLines": [
+        "select cast(started_at as string) as started_utc, refresh_type, outcome,\n",
+        "    elapsed_seconds, failed_task_count, failed_tasks, cast(run_id as string) as run_number\n",
+        "from ops_worker_runs\n",
+        "order by started_at desc limit 120"
+      ]
+    },
+    {
+      "name": "ds_archive_gaps",
+      "displayName": "Outstanding archive hours",
+      "queryLines": [
+        "select cast(source_hour as string) as slot_utc, state, rows_written, bronze_rows,\n",
+        "    timestampdiff(hour, source_hour + interval 1 hour,\n",
+        "        timestampadd(hour, utc_hour, cast(utc_date as timestamp_ntz))) as age_hours,\n",
+        "    case when state = 'missing' then 'Check source or backfill'\n",
+        "        when coalesce(bronze_rows, 0) > 0 then 'Check row counts'\n",
+        "        else 'Await pipeline load' end as next_step\n",
+        "from ops_archive_hours cross join ops_utc_clock\n",
+        "where state in ('missing', 'landed')\n",
+        "order by source_hour limit 100"
+      ]
     }
   ],
   "pages": [
@@ -4098,6 +4140,624 @@
           "position": {
             "x": 0,
             "y": 2,
+            "width": 6,
+            "height": 7
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "pipeline_health",
+      "displayName": "Pipeline health",
+      "layout": [
+        {
+          "widget": {
+            "name": "w_archive_health_lag_hours",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_archive_health",
+                  "fields": [
+                    {
+                      "name": "sum(lag_hours)",
+                      "expression": "SUM(`lag_hours`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(lag_hours)",
+                  "displayName": "Hours behind UTC"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Hours behind UTC"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_archive_health_missing_hours",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_archive_health",
+                  "fields": [
+                    {
+                      "name": "sum(missing_hours)",
+                      "expression": "SUM(`missing_hours`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(missing_hours)",
+                  "displayName": "Missing archive hours"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Missing archive hours"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_archive_health_waiting_hours",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_archive_health",
+                  "fields": [
+                    {
+                      "name": "sum(waiting_hours)",
+                      "expression": "SUM(`waiting_hours`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(waiting_hours)",
+                  "displayName": "Landed hours awaiting checks"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Landed hours awaiting checks"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 0,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_worker_runs",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_worker_runs",
+                  "fields": [
+                    {
+                      "name": "started_utc",
+                      "expression": "`started_utc`"
+                    },
+                    {
+                      "name": "refresh_type",
+                      "expression": "`refresh_type`"
+                    },
+                    {
+                      "name": "outcome",
+                      "expression": "`outcome`"
+                    },
+                    {
+                      "name": "elapsed_seconds",
+                      "expression": "`elapsed_seconds`"
+                    },
+                    {
+                      "name": "failed_task_count",
+                      "expression": "`failed_task_count`"
+                    },
+                    {
+                      "name": "failed_tasks",
+                      "expression": "`failed_tasks`"
+                    },
+                    {
+                      "name": "run_number",
+                      "expression": "`run_number`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`started_utc`",
+                      "direction": "DESC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "started_utc",
+                    "title": "Started",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "refresh_type",
+                    "title": "Refresh",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "outcome",
+                    "title": "Outcome",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "elapsed_seconds",
+                    "title": "Seconds",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "failed_task_count",
+                    "title": "Tasks with errors",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "failed_tasks",
+                    "title": "Task names",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "run_number",
+                    "title": "Run ID",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100006,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Recent refreshes · UTC",
+                "showDescription": true,
+                "description": "Each row is one worker run. The trigger can succeed while a task fails. The task count includes failed attempts even after a successful retry. System records can arrive late."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 9
+          }
+        },
+        {
+          "widget": {
+            "name": "w_archive_gaps",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_archive_gaps",
+                  "fields": [
+                    {
+                      "name": "slot_utc",
+                      "expression": "`slot_utc`"
+                    },
+                    {
+                      "name": "state",
+                      "expression": "`state`"
+                    },
+                    {
+                      "name": "age_hours",
+                      "expression": "`age_hours`"
+                    },
+                    {
+                      "name": "rows_written",
+                      "expression": "`rows_written`"
+                    },
+                    {
+                      "name": "bronze_rows",
+                      "expression": "`bronze_rows`"
+                    },
+                    {
+                      "name": "next_step",
+                      "expression": "`next_step`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`slot_utc`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "slot_utc",
+                    "title": "Archive hour (UTC)",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "state",
+                    "title": "State",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "age_hours",
+                    "title": "Hours since close",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "rows_written",
+                    "title": "Receipt rows",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "bronze_rows",
+                    "title": "Bronze rows",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "next_step",
+                    "title": "Next step",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Archive hours to investigate",
+                "showDescription": true,
+                "description": "Delay above counts full hours since the newest completed archive ended. Gaps below include older requests, even when newer hours loaded. Up to 100 oldest unresolved hours."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
             "width": 6,
             "height": 7
           }

@@ -248,6 +248,22 @@ def verify_topics(query, dataset, phase):
         assert report["ai_topic"] is None, report
 
 
+def verify_health(query, datasets, initial):
+    (health,) = query(datasets["ds_archive_health"], [])
+    assert int(health["missing_hours"]) == int(initial), health
+    assert health["waiting_hours"] == "0" and int(health["lag_hours"]) >= 0
+    assert health["latest_hour"].startswith("2026-01-15 02:00"), health
+    gaps = query(datasets["ds_archive_gaps"], [])
+    assert len(gaps) == int(initial), gaps
+    if gaps:
+        assert gaps[0]["slot_utc"].startswith("2026-01-02 00:00"), gaps
+    partial, complete = query(datasets["ds_worker_runs"], [])
+    assert complete["refresh_type"] == "Daily" and complete["outcome"] == "Succeeded", complete
+    assert complete["elapsed_seconds"] == "3660" and complete["failed_task_count"] == "0"
+    assert partial["refresh_type"] == "Intraday" and partial["outcome"] == "Partial failure"
+    assert partial["failed_task_count"] == "1" and partial["failed_tasks"] == "ingest_gharchive"
+
+
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
     release = json.loads(board)
@@ -269,6 +285,7 @@ def main(phase):
     if phase == "topic_changed":
         return
     initial = phase == "initial"
+    verify_health(query, datasets, initial)
     (kpis,) = query(datasets["ds_kpis"], [])
     assert int(kpis["total_events"]) == (338 if initial else 339), kpis
     assert int(kpis["stars"]) == (335 if initial else 336), kpis

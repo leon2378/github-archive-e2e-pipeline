@@ -57,6 +57,21 @@ table shows how many archive hours contributed to each daily value.
 
 </details>
 
+## Pipeline health
+
+Open **Pipeline health** in GitHub Activity Insights to check the latest 30 days of worker runs.
+A six-hour trigger hands work to the same daily job. The page counts the worker once and preserves
+partial failures, even when the trigger succeeds. It combines hourly timeline slices and counts
+each task with a failed attempt once per run. Skipped tasks are expected on intraday refreshes.
+
+**Hours behind UTC** measures full hours since the newest loaded or confirmed empty archive ended.
+Older gaps appear separately. Check the oldest missing hour against GH Archive before backfilling.
+For landed files, compare receipts with bronze counts and check pipeline processing first.
+
+The views use the configured warehouse ID to select the workspace and the deployment target to
+select the worker. The publishing identity needs read access to `system.compute.warehouses` and
+the Lakeflow jobs, run and task timeline tables. System records can arrive after a job finishes.
+
 ## Earlier production measurements
 
 Measured in production, Sep 23 – Oct 2, 2026:
