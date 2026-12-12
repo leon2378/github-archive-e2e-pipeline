@@ -2,13 +2,26 @@
 
 [![CI/CD](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml)
 
-This Databricks lakehouse pipeline turns public GitHub events from [GH Archive](https://www.gharchive.org) into repository
-rankings and activity reports. It checks archive coverage by UTC hour, fetches repository
-metadata such as language, topics and license from the GitHub REST API, and tracks attribute
-changes in a Type 2 slowly changing dimension. Every six hours the pipeline refreshes activity.
-The daily job also ranks repositories and assigns AI topics from their public metadata.
+This project turns public [GH Archive](https://www.gharchive.org) events into a weekly
+repository leaderboard. It tracks activity every six hours, links repository renames to
+their history and groups trending projects by AI topic.
 
-## Production dashboard · 12 December 2026
+Built on **Databricks Free Edition** with Python, PySpark, Delta Lake, dbt and GitHub Actions.
+One serverless SQL warehouse serves **29 datasets across 10 dashboard pages**.
+
+[Production preview](docs/dashboard-production.pdf) · [Dashboard guide](docs/operations.md) · [Architecture](#architecture) · [Run the project](#getting-started) · [Design decisions](docs/design.md)
+
+## What the code demonstrates
+
+| Capability | How to verify it |
+|---|---|
+| Scheduled ingestion | The [Lakeflow job](resources/gharchive_daily.job.yml) sends daily and intraday refreshes to one queued worker. |
+| Late data recovery | The [warehouse fixture](src/macros/ci_fixture.sql) replays a missing hour and a duplicate ID. [Dashboard checks](tests/verify_dashboard.py) verify that the gap disappears. |
+| Anomaly detection | A [dbt test](src/models/ops/_anomalies.yml) separates a confirmed zero from a missing archive and checks outliers against matching weekday hours. |
+| AI evaluation | The [reference set](src/models/intermediate/int_topic_reference.sql) covers nine categories. [Tests](src/models/marts/_topic_evaluation.yml) reject stale inputs and invalid labels. |
+| Release checks | [GitHub Actions](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48938415401) passed **61 Python tests**, checked the 29 dashboard datasets and verified the refresh schedule. |
+
+## Archived dashboard preview · 12 December 2026
 
 [Seven-page production preview (PDF)](docs/dashboard-production.pdf) · [AI topics](docs/images/production-topics.png) · [Repo drill-down](docs/images/production-repo.png) · [Activity heatmap](docs/images/production-heatmap.png)
 
@@ -25,7 +38,7 @@ day was awaiting its first refresh, so the intraday page shows pending counts as
 | AI topics | The first saved label was **AI and machine learning** for `stablyai/orca`. Of the other 99 ranked repositories, 96 were queued and 3 needed more metadata. The daily job allows 25 classification attempts. |
 | Activity heatmap | Saturday at 14:00 UTC was the busiest hour, averaging 19,133 events across four Saturdays. |
 
-The [production checks](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48915784291) passed 61 Python tests,
+The [checks for this earlier release](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48915784291) passed 61 Python tests,
 ran all 19 datasets across seven dashboard pages and verified the four daily refresh times.
 
 <details>
@@ -57,86 +70,55 @@ table shows how many archive hours contributed to each daily value.
 
 </details>
 
-## Pipeline health
+## Architecture
 
-Open **Pipeline health** in GitHub Activity Insights to check the latest 30 days of worker runs.
-A six-hour trigger hands work to the same daily job. The page counts the worker once and preserves
-partial failures, even when the trigger succeeds. It combines hourly timeline slices and counts
-each task with a failed attempt once per run. Skipped tasks are expected on intraday refreshes.
+```mermaid
+flowchart TD
+    A["GH Archive"] --> B["Hourly files and receipts"]
+    B --> C["Lakeflow bronze and silver tables"]
+    C --> D["Deduplicated hourly and daily facts"]
+    D --> E["Unity Catalog measures"]
+    D --> F["Weekly rankings"]
+    F --> G["Metadata queue"]
+    H["GitHub REST API"] --> I["Repository history"]
+    G --> I
+    I --> J["Cached AI topics"]
+    F --> J
+    B --> K["Coverage and anomaly checks"]
+    D --> K
+    L["Job and usage records"] --> M["Health and compute views"]
+    K --> M
+    E --> N["GitHub Activity Insights"]
+    M --> N
+    J --> N
+```
 
-**Hours behind UTC** measures full hours since the newest loaded or confirmed empty archive ended.
-Older gaps appear separately. Check the oldest missing hour against GH Archive before backfilling.
-For landed files, compare receipts with bronze counts and check pipeline processing first.
+The 03:00 UTC run handles older repairs, ranks repositories, refreshes metadata and classifies
+eligible projects. At 09:00, 15:00 and 21:00 UTC the same queued worker refreshes activity.
+This keeps writes in sequence and avoids repeating the daily AI workload.
 
-The views use the configured warehouse ID to select the workspace and the deployment target to
-select the worker. The publishing identity needs read access to `system.compute.warehouses` and
-the Lakeflow jobs, run and task timeline tables. System records can arrive after a job finishes.
+[Lakeflow graph](docs/images/pipeline_graph.png) · [Refresh troubleshooting](docs/operations.md#diagnose-a-refresh) · [Earlier production measurements](#earlier-production-measurements)
 
-### Unusual activity
+## Tech stack
 
-The health page recalculates spikes and drops when the dashboard refreshes. The latest seven-day
-span ends at the newest completed archive. Each observation needs at least four complete matching
-weekday and UTC hour samples from the prior eight weeks. Missing and landed hours stay out of
-the baseline. A confirmed empty hour counts as zero.
-
-A change from the median must reach all three thresholds to be flagged.
-
-- 100 events
-- 50% of the median
-- Three scaled median absolute deviations (3 × 1.4826 × MAD)
-
-These initial thresholds favour larger changes. Inspect the flagged hour and nearby archive
-coverage before interpreting it as a behaviour change. A flag never initiates a backfill.
-
-## Topic trends
-
-The **Topic trends** page groups currently classified repositories in the weekly top 100.
-Compare stars, forks, the leading repository and the change in stars by topic.
-The previous week uses the same repositories and their current labels. This keeps a new
-entrant from changing the comparison group between weeks. Growth stays blank when the prior
-week is incomplete or its star count is zero.
-
-The top counters show which repositories still need classification or metadata. Star share
-is relative to the labelled subset. A new metadata fingerprint removes a stale label from
-the comparison until a fresh prediction is available. Reading the page never runs inference.
-
-### Evaluating the classifier
-
-[The 26 reference cases](src/models/intermediate/int_topic_reference.sql) cover all nine labels.
-The examples were selected from public descriptions and tags before the 12 December daily
-classification batch. The previously classified bootstrap repository was excluded.
-Labels proposed by the assistant are **provisional** until a person reviews them. The dashboard
-reports each review group separately. This small targeted sample cannot establish accuracy across
-all GitHub repositories.
-
-The benchmark matches a saved prediction by repository ID and input hash. A changed description,
-taxonomy or model version cannot substitute a new prediction for an older example. Agreement
-is the number of matches divided by valid predictions. Invalid and unmatched predictions have
-separate counts. No scored cases means no percentage.
-
-To review a case, examine the original metadata and label rationale independently of the model
-answer. Record the chosen label and set the review group to `Owner reviewed` in a pull request.
-For a changed input, collect a new reference before scoring it. The evaluation spends no
-additional inference budget.
-
-## Compute usage on Free Edition
-
-The **Compute usage** page reports 30 UTC dates of worker and Lakeflow pipeline usage in
-Databricks units (DBUs), recorded AI classification attempts and DBUs per million bronze rows.
-The denominator uses the date a file loaded, so backfills count on their processing date.
-A day without loaded rows has no efficiency ratio.
-
-**Free Edition costs $0.** The USD column shows a hypothetical paid-tier comparison using
-effective list prices for the displayed usage. Prices match by cloud, SKU, unit and start time.
-Corrections offset original usage. Missing usage or prices leave the estimate blank.
-The comparison excludes shared SQL, model charges, discounts, credits and taxes.
-These figures cannot tell you the remaining fair-use quota. Usage records can arrive late.
-
-The publishing identity needs read access to `system.billing.usage`, `system.billing.list_prices`
-and `system.lakeflow.pipelines` in addition to the health tables. The dashboard uses the
-existing warehouse and refreshes. Pull request checks use synthetic meter and pricing data.
+| Layer | Tool |
+|---|---|
+| Ingestion | Python 3.12, httpx, orjson, Databricks SDK, run as **Lakeflow Job** tasks on serverless; **GitHub REST API** with conditional requests |
+| Storage | **Unity Catalog** volume (landing) + **Delta Lake** tables with liquid clustering |
+| Processing | **Auto Loader** + **Lakeflow Spark Declarative Pipelines** (PySpark, serverless), **AUTO CDC** for SCD Type 2 |
+| Data quality | Pipeline **expectations**, **dbt** data and singular tests, dbt **unit tests**, source freshness |
+| Transformation | **dbt** (dbt-databricks) on a serverless SQL warehouse |
+| Orchestration | **Lakeflow Jobs** refreshes archive activity every six hours and enriches the daily rankings at 03:00 UTC |
+| Infra as code / CI/CD | **Declarative Automation Bundles** (formerly Asset Bundles) + GitHub Actions |
+| Classification | Databricks **`ai_classify`** assigns a topic to eligible trending repositories. Delta Lake stores the results. |
+| Serving | A **Unity Catalog metric view** supplies shared activity measures to the **AI/BI dashboard**. **Genie** answers questions about the gold tables. |
+| Monitoring | Lakeflow run history, archive coverage, weekly anomaly detection and compute usage |
+| Tooling | venv or conda, pip, **ruff**, **pytest** |
 
 ## Earlier production measurements
+
+<details>
+<summary>Historical performance and coverage reports</summary>
 
 Measured in production, Sep 23 – Oct 2, 2026:
 
@@ -185,133 +167,7 @@ rows. In `fct_hourly_activity`, the latest event hour was also 01:00 UTC, with
 
 </details>
 
-## Architecture
-
-```mermaid
-flowchart TD
-    ARCHIVE["GH Archive"] --> EVENTS["Event ingestion and bronze/silver processing"]
-    EVENTS --> ACTIVITY["dbt hourly and daily activity"]
-    ACTIVITY --> RANKINGS["Daily repository rankings"]
-    RANKINGS --> QUEUE["Repository enrichment queue"]
-    API["GitHub REST API"] --> ENRICH["Repository metadata ingestion"]
-    QUEUE --> ENRICH
-    ENRICH --> HISTORY["Bronze/silver metadata and Type 2 history"]
-    HISTORY --> METADATA["dbt metadata models"]
-    METADATA --> TOPICS["Cached AI topic classifications"]
-    ACTIVITY --> METRICS["Unity Catalog metric view"]
-    METRICS --> DASHBOARD["AI/BI dashboard"]
-    RANKINGS --> DASHBOARD
-    METADATA --> DASHBOARD
-    TOPICS --> DASHBOARD
-```
-
-In the earlier production run shown below, `silver_events` processed 2 million rows.
-The repository flow records API responses in `silver_repo_fetches` and uses `AUTO CDC` to
-maintain `silver_repo_history`. This run updated 834 repositories.
-
-![Lakeflow pipeline graph](docs/images/pipeline_graph.png)
-
-## Tech stack
-
-| Layer | Tool |
-|---|---|
-| Ingestion | Python 3.12, httpx, orjson, Databricks SDK, run as **Lakeflow Job** tasks on serverless; **GitHub REST API** with conditional requests |
-| Storage | **Unity Catalog** volume (landing) + **Delta Lake** tables with liquid clustering |
-| Processing | **Auto Loader** + **Lakeflow Spark Declarative Pipelines** (PySpark, serverless), **AUTO CDC** for SCD Type 2 |
-| Data quality | Pipeline **expectations**, **dbt** data and singular tests, dbt **unit tests**, source freshness |
-| Transformation | **dbt** (dbt-databricks) on a serverless SQL warehouse |
-| Orchestration | **Lakeflow Jobs** refreshes archive activity every six hours and enriches the daily rankings at 03:00 UTC |
-| Infra as code / CI/CD | **Declarative Automation Bundles** (formerly Asset Bundles) + GitHub Actions |
-| Classification | Databricks **`ai_classify`** assigns a topic to eligible trending repositories. Delta Lake stores the results. |
-| Serving | A **Unity Catalog metric view** supplies shared activity measures to the **AI/BI dashboard**. **Genie** answers questions about the gold tables. |
-| Tooling | venv or conda, pip, **ruff**, **pytest** |
-
-## Design decisions
-
-The key choices, and the trade-offs behind them.
-
-- **Slim at ingestion.** Ingestion keeps each event's envelope plus its scalar payload fields,
-  and drops nested objects (avatar/URL blocks, PR and issue bodies). That roughly halves the data
-  to land and store (−55% measured), and gives one uniform bronze shape across ~18 event types.
-  Trade-off: dropped fields can't be recovered from bronze, so the ingestion script is the one
-  place to change if a new metric needs them.
-- **One orchestrator for the whole run.** Extraction first ran on GitHub Actions, on the assumption
-  that Free Edition compute couldn't reach outside websites. Then GitHub's scheduler never fired
-  for this repo: zero scheduled runs across three attempts on two nights, with no incident
-  reported. Testing egress from serverless compute showed GH Archive and the GitHub API are both
-  reachable, so ingestion moved into the Lakeflow Job as its first tasks. One scheduler, which
-  has fired on time every night, now runs everything in order, and GitHub Actions is left to
-  CI/CD and manual backfills. Files still land in a volume before processing, which keeps
-  extraction replayable and separate from transformation.
-- **Idempotent, self-healing ingestion.** Files are named by hour and skipped if already present,
-  so the daily run uses an overlapping 48-hour window. A missed run fixes itself the next day,
-  and backfills can be re-run safely. Production also retries up to 24 older missing hours from
-  the previous dbt build, least recently attempted first. Ingestion records its requested hours
-  before downloading and writes a separate outcome receipt after landing. Filtered exports use a
-  separate prefix. The dbt model `ops_archive_hours` reconciles receipts with bronze file paths.
-  It bridges missed production schedules from the first audited production run and only expects
-  explicitly requested hours for manual backfills. Pre-existing bronze files count as loaded.
-  The file-level counts update incrementally. A backfill exits with an error if a requested hour
-  is still unpublished after 36 hours. Enrichment reads the UTC day's landed records and skips
-  finished repo IDs. It checkpoints every 50 queue items and counts completed quota-consuming
-  fetches toward the daily budget across retries. The job retries once after a transient failure.
-  A process interruption can replay the in-flight batch. The `--force` option rechecks the queue.
-  Raw repeats stay visible in the staging uniqueness warning. The incremental
-  `int_events_by_id` table keeps the first observation of each event ID. Both activity facts
-  aggregate these canonical rows. A replay days later can advance the watermark without counting
-  another star, push or event. On upgrade the first dbt build recomputes the existing activity
-  facts, including historical dates, and removes obsolete pre-upgrade groups.
-- **Explicit bronze schema with rescued data.** New or unexpected fields go to `_rescued_data`
-  instead of breaking the stream. `payload` has a different shape for each event type, so it's
-  kept as JSON text and parsed in silver.
-- **A Lakeflow pipeline for bronze and silver, dbt for business logic.** Bronze and silver run in
-  a Lakeflow pipeline, which has Auto Loader, streaming and expectations built in. Gold lives in
-  dbt, where business logic is plain SQL that is version-controlled, tested, and portable to
-  other warehouses.
-- **Enrichment driven by a dbt queue.** The daily job builds the activity models, rankings and
-  queue before calling the API. Trending repositories without metadata get the first requests.
-  Other trending repositories, identity repairs, active repositories and stale refreshes follow.
-  Production allows up to 1,500 quota-consuming fetches per UTC day, using landed receipts to
-  share the budget across retries.
-- **Conditional requests to stay within quota.** A read-only GitHub token, kept in a Databricks
-  secret scope, allows 5,000 requests an hour. The queue carries each repo's last ETag, and a
-  repo that hasn't changed answers 304, which doesn't count against the limit, so re-checking it
-  is free. Busy repos change daily and still cost a request; the savings come from the weekly
-  refresh of quieter repos. The job stops cleanly when quota runs low, and missing or blocked
-  repos are recorded and skipped for 30 days instead of being retried every run.
-- **Slowly changing attributes vs fast-moving metrics.** Name, owner, language, topics, license
-  and status are tracked as a Type 2 slowly changing dimension with `AUTO CDC`, so renames and
-  transfers keep their history. Stars and forks change daily, so they go into a periodic snapshot
-  fact instead; otherwise every active repo would get a new version every day.
-- **Fetch log separate from history.** Every API attempt (200, 304, 404, …) lands in
-  `silver_repo_fetches`, but only successful fetches feed the history. A 304 or 404 carries no
-  attributes and would otherwise blank out a repo's history. The fetch log supplies ETags,
-  availability and last-checked times instead.
-- **Stable keys.** Facts join to `dim_repo` on `repo_id`, which survives renames and ownership
-  transfers. Names are for display only.
-- **Same-day enrichment.** A second incremental Lakeflow pass loads the fetches that landed.
-  dbt then updates the repository dimension, snapshots, and reports that use metadata. The
-  final task refreshes the published dashboard after the data checks pass. Repositories still
-  waiting on API quota or a successful fetch appear in the enrichment backlog.
-- **Quality gates at two layers.** Pipeline expectations drop invalid rows and flag unknown event
-  types and HTTP statuses, with results in the pipeline UI. dbt tests enforce grain and value
-  ranges; unit tests check the trending, language, snapshot, dimension and queue logic against
-  hand-computed results; and a singular test checks that every repo's history is an unbroken
-  chain with exactly one current version.
-- **Incremental models that handle late data.** Gold facts recompute only the dates that received
-  new rows (tracked with `_loaded_through`) and merge them. Backfilling last month fixes last
-  month's aggregates without a full refresh.
-- **Dev/prod isolation with safe deploys.** Each target gets its own schemas, pipeline, job and
-  dashboard. Dev schedules are paused, and dev runs stay small (a 3-hour look-back and 50 API
-  calls) to save Free Edition's daily quota. CI deploys prod from `main`, and it refuses
-  destructive changes (anything that deletes or recreates a resource) until someone reviews the
-  plan and approves it by hand.
-- **Dashboard as code.** The AI/BI dashboard is a JSON file in the repo. Its queries use
-  unqualified table names, and each target points them at its own gold schema, so the dev and
-  prod dashboards come from one definition.
-- **Freshness monitoring.** `dbt source freshness` warns when the newest event is 36 hours old
-  and fails the job after 72 hours. A final dbt test flags any requested hour still missing or
-  awaiting a complete load after 36 hours.
+</details>
 
 ## The data
 
@@ -371,6 +227,14 @@ need the original archive file to distinguish a merge from an ordinary close.
 | `rpt_trending_languages` | gold | language | dbt table |
 | `rpt_repo_topics` | gold | current trending repository, AI topic and status | dbt view |
 | `fct_repo_topic_attempts` | gold | repository, classification input and UTC attempt date | dbt incremental (merge) |
+| `rpt_topic_trends` | gold | report date and current topic | dbt view |
+| `int_topic_reference` | intermediate | fixed reference input | dbt view |
+| `rpt_topic_evaluation` | gold | reference and saved prediction | dbt view |
+| `ops_worker_scope` | ops | active worker for the warehouse and target | dbt view |
+| `ops_worker_runs` | ops | worker run across all timeline slices | dbt view |
+| `ops_archive_hours` | ops | requested or loaded UTC hour | dbt table |
+| `ops_activity_anomalies` | ops | observed hour and weekly baseline | dbt view |
+| `ops_compute_daily` | ops | UTC day of usage and AI attempts | dbt view |
 | `ops_repo_enrichment_queue` | ops | repository eligible for the current run’s API fetch | dbt table |
 
 Bronze and silver live in `workspace.gharchive`; dbt writes gold to `workspace.gharchive_gold`.
@@ -407,7 +271,7 @@ dbt_project.yml, packages.yml   dbt project config (package-lock.yml pins dbt_ut
 dbt_profiles/profiles.yml       dbt connection profiles (job + local)
 tests/                          ingestion, silver Spark transforms and dashboard checks
 requirements*.txt               Python dependencies (runtime, dev, local dbt)
-docs/                           dashboard walkthrough, dated snapshots and pipeline screenshots
+docs/                           operations, design, measurements and dashboard previews
 .github/workflows/              ci.yml (lint/test/validate/deploy), backfill.yml (manual backfills)
 ```
 
@@ -516,7 +380,9 @@ is exhausted. It removes the temporary schema when the checks finish.
 
 ### 4. The dashboard
 
-[Explore all seven dashboard pages with public test data (PDF)](docs/dashboard-preview.pdf)
+[Seven-page sample walkthrough (PDF)](docs/dashboard-preview.pdf)
+
+[All ten dashboard pages and worked examples](docs/operations.md)
 
 The walkthrough follows `demo/repo` through a missing archive, a ranking change and a metadata
 refresh. It also shows how the classifier handles changed input and how the heatmap treats
@@ -601,7 +467,7 @@ dbt build --profiles-dir dbt_profiles
 
 ## Running on Databricks Free Edition
 
-The whole project runs on the free tier, which shaped a few of the choices above:
+This project runs within the [Free Edition limits](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations).
 
 - **Serverless only, with daily compute quotas.** Backfills run a few days at a time.
 - **One SQL warehouse** (the 2X-Small "Serverless Starter Warehouse"), shared by dbt and the
