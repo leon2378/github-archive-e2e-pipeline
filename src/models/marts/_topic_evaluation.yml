@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: int_topic_reference
+    description: Frozen labels assigned from repository descriptions and owner-supplied topics.
+    columns:
+      - name: repo_id
+        data_tests: [not_null, unique]
+      - name: input_hash
+        data_tests: [not_null]
+      - name: review_group
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Owner reviewed', Provisional]
+      - name: expected_topic
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['AI and machine learning', 'Data and analytics', 'Developer tools',
+                         'Cloud and infrastructure', 'Web and mobile', Security,
+                         'Games and media', Education, Other]
+  - name: rpt_topic_evaluation
+    description: Latest cached prediction for each exact benchmark input, with unmatched cases retained.
+
+unit_tests:
+  - name: topic_evaluation_requires_identity_and_fingerprint
+    model: rpt_topic_evaluation
+    given:
+      - input: ref('int_topic_reference')
+        rows:
+          - {repo_id: 1, input_hash: a, expected_topic: Education}
+          - {repo_id: 2, input_hash: b, expected_topic: Security}
+          - {repo_id: 3, input_hash: c, expected_topic: Other}
+          - {repo_id: 4, input_hash: d, expected_topic: Other}
+      - input: ref('fct_repo_topic_attempts')
+        rows:
+          - {repo_id: 1, input_hash: a, attempted_at: "2026-01-01 00:00:00", response_json: '{"error_message":"busy"}'}
+          - {repo_id: 1, input_hash: a, attempted_at: "2026-01-02 00:00:00", response_json: '{"response":["Education"]}'}
+          - {repo_id: 2, input_hash: b, attempted_at: "2026-01-02 00:00:00", response_json: '{"response":["Other"]}'}
+          - {repo_id: 3, input_hash: c, attempted_at: "2026-01-02 00:00:00", response_json: '{"response":["Unknown"]}'}
+          - {repo_id: 4, input_hash: old, attempted_at: "2026-01-02 00:00:00", response_json: '{"response":["Other"]}'}
+          - {repo_id: 8, input_hash: d, attempted_at: "2026-01-02 00:00:00", response_json: '{"response":["Other"]}'}
+    expect:
+      rows:
+        - {repo_id: 1, verdict: Match}
+        - {repo_id: 2, verdict: Mismatch}
+        - {repo_id: 3, verdict: 'No valid label'}
+        - {repo_id: 4, verdict: 'Not scored'}

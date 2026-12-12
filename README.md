@@ -100,6 +100,25 @@ The top counters show which repositories still need classification or metadata. 
 is relative to the labelled subset. A new metadata fingerprint removes a stale label from
 the comparison until a fresh prediction is available. Reading the page never runs inference.
 
+### Evaluating the classifier
+
+[The 26 reference cases](src/models/intermediate/int_topic_reference.sql) cover all nine labels.
+The examples were selected from public descriptions and tags before the 12 December daily
+classification batch. The previously classified bootstrap repository was excluded.
+Labels proposed by the assistant are **provisional** until a person reviews them. The dashboard
+reports each review group separately. This small targeted sample cannot establish accuracy across
+all GitHub repositories.
+
+The benchmark matches a saved prediction by repository ID and input hash. A changed description,
+taxonomy or model version cannot substitute a new prediction for an older example. Agreement
+is the number of matches divided by valid predictions. Invalid and unmatched predictions have
+separate counts. No scored cases means no percentage.
+
+To review a case, examine the original metadata and label rationale independently of the model
+answer. Record the chosen label and set the review group to `Owner reviewed` in a pull request.
+For a changed input, collect a new reference before scoring it. The evaluation spends no
+additional inference budget.
+
 ## Earlier production measurements
 
 Measured in production, Sep 23 – Oct 2, 2026:
