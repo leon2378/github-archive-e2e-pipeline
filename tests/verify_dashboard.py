@@ -300,6 +300,19 @@ def verify_topic_evaluation(query, datasets):
     assert scores == {"Owner reviewed": 50.0, "Provisional": 100.0}, rows
 
 
+def verify_compute(query, datasets):
+    rows = query(datasets["ds_compute_daily"], [])
+    assert len(rows) == 30
+    unpriced, priced, empty = rows[:3]
+    assert unpriced["price_status"] == "Missing price" and unpriced["list_usd"] is None
+    assert float(unpriced["dbu"]) == 1.5
+    assert priced["usage_date"] == "2026-01-14" and float(priced["list_usd"]) == 1.6
+    assert float(priced["worker_dbu"]) == 1 and float(priced["pipeline_dbu"]) == 2
+    assert float(priced["dbu"]) == 3 and int(priced["bronze_rows"]) == 24
+    assert float(priced["dbu_per_million"]) == 125000
+    assert empty["price_status"] == "No usage records" and empty["dbu"] is None
+
+
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
     release = json.loads(board)
@@ -336,6 +349,7 @@ def main(phase):
         verify_repository_identity(query, datasets)
         verify_heatmap(query, datasets["ds_activity_heatmap"])
         verify_topic_evaluation(query, datasets)
+        verify_compute(query, datasets)
     date = StatementParameterListItem(name="report_date", type="DATE", value="2026-01-14")
     rows = query(datasets["ds_backfill"], [date])
     assert sum(int(row["hours"]) for row in rows) == 336, rows
