@@ -2,7 +2,7 @@
 
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 
 from databricks.sdk import WorkspaceClient
@@ -37,15 +37,33 @@ def verify(client, resources):
     (after_intraday,) = tasks["refresh_intraday_dashboard"].depends_on
     assert after_intraday.task_key == "dbt_intraday"
     print("Verified live job schedules at 03:00, 09:00, 15:00 and 21:00 UTC.")
-    for run in islice(client.jobs.list_runs(job_id=worker_id, completed_only=True), 12):
-        if run.trigger and run.trigger.value == "PERIODIC":
-            started = datetime.fromtimestamp(run.start_time / 1000, UTC).isoformat()
-            duration = (run.end_time - run.start_time) / 1000
-            print(
-                f"Scheduled run {run.run_id} at {started}: "
-                f"{run.state.result_state.value}, {duration:.1f}s"
-            )
+    report_recent_workers(
+        client.jobs.list_runs(job_id=worker_id, completed_only=True), datetime.now(UTC)
+    )
+
+
+def report_recent_workers(runs, now):
+    """Check each path separately. An earlier failed run must not block deploying its fix."""
+    pending = {"PERIODIC": ("Daily", 24), "RUN_JOB_TASK": ("Intraday", 6)}
+    # The Jobs API lists the most recent runs first. Ignore manual runs and older retries.
+    for run in islice(runs, 24):
+        trigger = run.trigger.value if run.trigger else None
+        if trigger not in pending:
+            continue
+        name, interval = pending.pop(trigger)
+        result = run.state.result_state if run.state else None
+        status = result.value if result else "UNKNOWN"
+        started = datetime.fromtimestamp(run.start_time / 1000, UTC)
+        print(f"{name} worker started {started.isoformat()} and finished with {status}.")
+        if status != "SUCCESS":
+            print(f"::warning::Latest {name} worker returned {status}. Check Pipeline health.")
+        # Allow time for the next scheduled worker to queue, finish and report its result.
+        if now - started > timedelta(hours=interval + 2):
+            print(f"::warning::Latest completed {name} worker is overdue. Check the schedule.")
+        if not pending:
             break
+    for name, _ in pending.values():
+        print(f"::warning::No completed {name} worker found in recent runs.")
 
 
 if __name__ == "__main__":
