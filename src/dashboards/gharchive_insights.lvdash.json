@@ -427,6 +427,29 @@
         "    growth_pct, share_pct, forks, leading_repo\n",
         "from rpt_topic_trends order by stars desc, ai_topic"
       ]
+    },
+    {
+      "name": "ds_topic_quality",
+      "displayName": "Classification benchmark by review group",
+      "queryLines": [
+        "select review_group, count(*) as reference_count, count_if(verdict in ('Match','Mismatch')) as scored,\n",
+        "    count_if(verdict = 'Match') as matches, count_if(verdict = 'Mismatch') as mismatches,\n",
+        "    count_if(verdict = 'No valid label') as invalid,\n",
+        "    count_if(verdict = 'Not scored') as waiting,\n",
+        "    round(100 * try_divide(count_if(verdict = 'Match'),\n",
+        "        count_if(verdict in ('Match','Mismatch'))), 1) as agreement_pct\n",
+        "from rpt_topic_evaluation group by review_group order by review_group"
+      ]
+    },
+    {
+      "name": "ds_topic_misses",
+      "displayName": "Classification examples to review",
+      "queryLines": [
+        "select cast(repo_id as string) as repo_number, review_group, expected_topic,\n",
+        "    predicted_topic, verdict, rationale\n",
+        "from rpt_topic_evaluation where verdict in ('Mismatch', 'No valid label')\n",
+        "order by review_group, expected_topic, repo_number"
+      ]
     }
   ],
   "pages": [
@@ -5763,6 +5786,523 @@
           "position": {
             "x": 0,
             "y": 10,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w_topic_quality",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_topic_quality",
+                  "fields": [
+                    {
+                      "name": "review_group",
+                      "expression": "`review_group`"
+                    },
+                    {
+                      "name": "reference_count",
+                      "expression": "`reference_count`"
+                    },
+                    {
+                      "name": "scored",
+                      "expression": "`scored`"
+                    },
+                    {
+                      "name": "matches",
+                      "expression": "`matches`"
+                    },
+                    {
+                      "name": "mismatches",
+                      "expression": "`mismatches`"
+                    },
+                    {
+                      "name": "invalid",
+                      "expression": "`invalid`"
+                    },
+                    {
+                      "name": "waiting",
+                      "expression": "`waiting`"
+                    },
+                    {
+                      "name": "agreement_pct",
+                      "expression": "`agreement_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "review_group",
+                    "title": "Reference set",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "reference_count",
+                    "title": "Cases",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "scored",
+                    "title": "Scored",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "matches",
+                    "title": "Matches",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "mismatches",
+                    "title": "Mismatches",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "invalid",
+                    "title": "Invalid",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "waiting",
+                    "title": "Unscored",
+                    "type": "integer",
+                    "visible": true,
+                    "order": 100006,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0,0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "agreement_pct",
+                    "title": "Agreement (%)",
+                    "type": "float",
+                    "visible": true,
+                    "order": 100007,
+                    "displayAs": "number",
+                    "alignContent": "right",
+                    "numberFormat": "0.0",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Topic classification quality",
+                "showDescription": true,
+                "description": "Agreement is matches divided by valid predictions for unchanged inputs. Only owner-reviewed cases measure accuracy against human labels. Provisional examples are a separate check."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "w_topic_misses",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_topic_misses",
+                  "fields": [
+                    {
+                      "name": "repo_number",
+                      "expression": "`repo_number`"
+                    },
+                    {
+                      "name": "review_group",
+                      "expression": "`review_group`"
+                    },
+                    {
+                      "name": "expected_topic",
+                      "expression": "`expected_topic`"
+                    },
+                    {
+                      "name": "predicted_topic",
+                      "expression": "`predicted_topic`"
+                    },
+                    {
+                      "name": "verdict",
+                      "expression": "`verdict`"
+                    },
+                    {
+                      "name": "rationale",
+                      "expression": "`rationale`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "expression": "`review_group`",
+                      "direction": "ASC"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "invisibleColumns": [],
+              "allowHTMLByDefault": false,
+              "itemsPerPage": 20,
+              "paginationSize": "default",
+              "condensed": true,
+              "withRowNumber": false,
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "repo_number",
+                    "title": "Repo ID",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100000,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "review_group",
+                    "title": "Review",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100001,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "expected_topic",
+                    "title": "Reference",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100002,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "predicted_topic",
+                    "title": "Prediction",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100003,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "verdict",
+                    "title": "Result",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100004,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  },
+                  {
+                    "fieldName": "rationale",
+                    "title": "Label rationale",
+                    "type": "string",
+                    "visible": true,
+                    "order": 100005,
+                    "displayAs": "string",
+                    "alignContent": "left",
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "imageHeight": "",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "allowSearch": false,
+                    "allowHTML": false,
+                    "highlightLinks": false,
+                    "useMonospaceFont": false,
+                    "preserveWhitespace": false
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Predictions to review",
+                "showDescription": true,
+                "description": "Review ambiguous examples and invalid responses before drawing conclusions. Evaluation reads previously saved predictions and uses no additional inference."
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 21,
             "width": 6,
             "height": 7
           }

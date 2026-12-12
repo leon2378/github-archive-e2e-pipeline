@@ -283,6 +283,23 @@ def verify_topic_trends(query, datasets, phase):
         assert not rows, rows
 
 
+def verify_topic_evaluation(query, datasets):
+    # The CI repository has no match in the real reference set.
+    groups = query(datasets["ds_topic_quality"], [])
+    assert groups and all(r["agreement_pct"] is None and r["scored"] == "0" for r in groups)
+    assert all(r["waiting"] == r["reference_count"] for r in groups)
+    assert not query(datasets["ds_topic_misses"], [])
+    reference = """with rpt_topic_evaluation(review_group, verdict) as (
+        values ('Owner reviewed','Match'), ('Owner reviewed','Mismatch'),
+               ('Owner reviewed','No valid label'), ('Owner reviewed','Not scored'),
+               ('Provisional','Match')
+    ) """
+    ds = datasets["ds_topic_quality"]
+    rows = query({**ds, "queryLines": [reference, *ds["queryLines"]]}, [])
+    scores = {r["review_group"]: float(r["agreement_pct"]) for r in rows}
+    assert scores == {"Owner reviewed": 50.0, "Provisional": 100.0}, rows
+
+
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
     release = json.loads(board)
@@ -318,6 +335,7 @@ def main(phase):
         verify_draft(client, board)
         verify_repository_identity(query, datasets)
         verify_heatmap(query, datasets["ds_activity_heatmap"])
+        verify_topic_evaluation(query, datasets)
     date = StatementParameterListItem(name="report_date", type="DATE", value="2026-01-14")
     rows = query(datasets["ds_backfill"], [date])
     assert sum(int(row["hours"]) for row in rows) == 336, rows
