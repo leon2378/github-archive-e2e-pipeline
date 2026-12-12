@@ -2,27 +2,40 @@
 
 [![CI/CD](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml)
 
-This Databricks lakehouse pipeline turns public GitHub events from GH Archive into repository
+This Databricks lakehouse pipeline turns public GitHub events from [GH Archive](https://www.gharchive.org) into repository
 rankings and activity reports. It checks archive coverage by UTC hour, fetches repository
 metadata such as language, topics and license from the GitHub REST API, and tracks attribute
 changes in a Type 2 slowly changing dimension. Every six hours the pipeline refreshes activity.
 The daily job also ranks repositories and assigns AI topics from their public metadata.
-[GH Archive](https://www.gharchive.org)
 
-[Explore all seven dashboard pages with public test data (PDF)](docs/dashboard-preview.pdf)
+## Production dashboard · 12 December 2026
 
-The walkthrough follows `demo/repo` through a missing archive, a ranking change and a metadata
-refresh. It also shows how the classifier handles changed input and how the heatmap treats
-incomplete days. The examples use the public warehouse fixtures and dashboard checks.
-[Sample data](src/macros/ci_fixture.sql) · [Dashboard checks](tests/verify_dashboard.py)
+[Seven-page production preview (PDF)](docs/dashboard-production.pdf) · [AI topics](docs/images/production-topics.png) · [Repo drill-down](docs/images/production-repo.png) · [Activity heatmap](docs/images/production-heatmap.png)
+
+![Overview of 37,652,820 recorded events, daily activity for 30 complete days and the five leading repositories by weekly stars](docs/images/production-overview.png)
+
+This static preview uses results from the production dashboard queries at **02:02 UTC on
+12 December 2026**. The totals cover all recorded dates, including partial days. The daily chart
+covers **5,003,910 events across 720 hours** from 11 November to 10 December. The current UTC
+day was awaiting its first refresh, so the intraday page shows pending counts as dashes.
+
+| What the dashboard tracks | Result at capture |
+|---|---|
+| Weekly ranking | Both 4–10 December and 27 November–3 December had 168 of 168 hours. `stablyai/orca` led with 168 stars, down 2.9% from 173. |
+| AI topics | The first saved label was **AI and machine learning** for `stablyai/orca`. Of the other 99 ranked repositories, 96 were queued and 3 needed more metadata. The daily job allows 25 classification attempts. |
+| Activity heatmap | Saturday at 14:00 UTC was the busiest hour, averaging 19,133 events across four Saturdays. |
+
+The [production checks](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48915784291) passed 61 Python tests,
+ran all 19 datasets across seven dashboard pages and verified the four daily refresh times.
+
+<details>
+<summary>10 December 2026 dashboard screenshots and earlier results</summary>
 
 ![Published overview showing activity totals, the 8 December reporting date and 168 of 168 hours in both ranking windows](docs/images/dashboard.png)
 
 *Published GitHub Activity Insights dashboard, reporting through 8 December 2026 UTC.
-The overview KPIs cover all recorded activity. The table below covers the latest 30 complete days.
+The overview KPIs cover all recorded activity. The table below covers the 30 complete days through 8 December.
 [Six-page dashboard snapshot from 10 December (PDF)](docs/dashboard.pdf)*
-
-## Production snapshot — 10 December 2026
 
 From 9 November through 8 December 2026 UTC, the pipeline recorded **4,930,147 distinct events**
 across **1,541,170 active repositories**. The November backfill restored 360 archive hours in five
@@ -41,6 +54,8 @@ The Repo drill-down follows a repository ID across renames and rank changes. For
 table shows how many archive hours contributed to each daily value.
 
 ![Repo drill-down showing the weekly summary and daily activity for larpcity/larp](docs/images/repo-drilldown.png)
+
+</details>
 
 ## Earlier production measurements
 
@@ -421,6 +436,13 @@ classification reuses its result and a changed description hides the old topic w
 is exhausted. It removes the temporary schema when the checks finish.
 
 ### 4. The dashboard
+
+[Explore all seven dashboard pages with public test data (PDF)](docs/dashboard-preview.pdf)
+
+The walkthrough follows `demo/repo` through a missing archive, a ranking change and a metadata
+refresh. It also shows how the classifier handles changed input and how the heatmap treats
+incomplete days. The examples use the public warehouse fixtures and dashboard checks.
+[Sample data](src/macros/ci_fixture.sql) · [Dashboard checks](tests/verify_dashboard.py)
 
 The **GitHub Activity Insights** AI/BI dashboard is deployed with the bundle, like the pipeline
 and job. Find it under **Dashboards** as `[dev] GitHub Activity Insights` or
