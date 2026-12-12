@@ -95,7 +95,11 @@ classification. Dashboard queries continue to use the saved labels.
 2. Open a pull request. The [workflow](../.github/workflows/ci.yml) runs the Python checks
    and parses dbt. Eligible changes on trusted branches also build a synthetic dataset in
    a temporary schema and test the dashboard against it.
-3. Merging to `main` starts the production workflow. After deployment it runs the published
+3. Merging to `main` runs the checks. Changes confined to the root README and Markdown,
+   PNG or PDF files under `docs/` skip the warehouse fixture and production deployment.
+   Python tests, dbt parsing and bundle validation still run on trusted changes. A mixed
+   change, a source file moved into the docs or an unavailable base commit keeps deployment
+   enabled. After deployment the workflow runs the published
    [dashboard queries](../tests/verify_dashboard.py) and verifies the
    [ingestion schedules](../tests/verify_ingestion_schedule.py). An empty ranking can be valid.
    A missing view or column fails verification.
