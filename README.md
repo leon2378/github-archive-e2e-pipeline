@@ -88,6 +88,18 @@ A change from the median must reach all three thresholds to be flagged.
 These initial thresholds favour larger changes. Inspect the flagged hour and nearby archive
 coverage before interpreting it as a behaviour change. A flag never initiates a backfill.
 
+## Topic trends
+
+The **Topic trends** page groups currently classified repositories in the weekly top 100.
+Compare stars, forks, the leading repository and the change in stars by topic.
+The previous week uses the same repositories and their current labels. This keeps a new
+entrant from changing the comparison group between weeks. Growth stays blank when the prior
+week is incomplete or its star count is zero.
+
+The top counters show which repositories still need classification or metadata. Star share
+is relative to the labelled subset. A new metadata fingerprint removes a stale label from
+the comparison until a fresh prediction is available. Reading the page never runs inference.
+
 ## Earlier production measurements
 
 Measured in production, Sep 23 – Oct 2, 2026:
