@@ -27,6 +27,8 @@ def history(tmp_path):
     ("files", "expected"),
     [
         (("README.md", "docs/guide.md", "docs/images/overview.png", "docs/preview.pdf"), True),
+        (("docs/demo.mp4", "docs/images/preview.gif"), True),
+        (("demo.mp4",), False),
         (("docs/README.md", "resources/dashboard.yml"), False),
         (("docs/report.py",), False),
         (("src/models/README.md",), False),

@@ -19,7 +19,7 @@ def docs_only(base, head, cwd=None):
     paths = (PurePosixPath(os.fsdecode(p)) for p in result.stdout.rstrip(b"\0").split(b"\0"))
     return all(
         path == PurePosixPath("README.md")
-        or (path.parts[0] == "docs" and path.suffix in {".md", ".pdf", ".png"})
+        or (path.parts[0] == "docs" and path.suffix in {".md", ".pdf", ".png", ".mp4", ".gif"})
         for path in paths
     )
 

@@ -96,7 +96,7 @@ classification. Dashboard queries continue to use the saved labels.
    and parses dbt. Eligible changes on trusted branches also build a synthetic dataset in
    a temporary schema and test the dashboard against it.
 3. Merging to `main` runs the checks. Changes confined to the root README and Markdown,
-   PNG or PDF files under `docs/` skip the warehouse fixture and production deployment.
+   PNG, GIF, MP4 or PDF files under `docs/` skip the warehouse fixture and production deployment.
    Python tests, dbt parsing and bundle validation still run on trusted changes. A mixed
    change, a source file moved into the docs or an unavailable base commit keeps deployment
    enabled. After deployment the workflow runs the published
