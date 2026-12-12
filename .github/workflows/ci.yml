@@ -32,6 +32,8 @@ jobs:
 
   dbt:
     name: Check dbt models
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -52,13 +54,15 @@ jobs:
       - run: pip install -r requirements-dbt.txt -r requirements.txt
       - run: dbt deps --target ci
       - run: dbt parse --target ci --no-partial-parse
-      - name: Detect changes that need a warehouse build
+      - name: Detect documentation and warehouse changes
         id: changes
         if: github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          docs_only=$(python tests/ci_docs_only.py)
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           changed=true
           if git cat-file -e "$BASE_SHA^{commit}" &&
              git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- src/models src/macros src/tests src/dashboards tests/verify_dashboard.py \
@@ -149,7 +153,8 @@ jobs:
   deploy:
     name: Deploy to prod
     needs: [test, dbt, validate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Preserve all checks. Only an explicitly confirmed docs-only change skips deployment.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.dbt.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
