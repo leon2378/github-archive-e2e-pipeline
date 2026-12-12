@@ -192,7 +192,11 @@ def ingest_hour(
         if size == 0:
             raise ValueError(f"{key}: landed file has no gzip header")
         # An empty gzip produces no bronze rows. Recover its zero count after a lost receipt.
-        with sink.open_read(rel_path) as raw_file, gzip.GzipFile(fileobj=raw_file) as archive:
+        # SDK download streams can report mode=None, so gzip cannot infer the read mode.
+        with (
+            sink.open_read(rel_path) as raw_file,
+            gzip.GzipFile(fileobj=raw_file, mode="rb") as archive,
+        ):
             return "skipped", None if archive.read(1) else 0
 
     raw = workdir / f"{key}.raw.json.gz"
