@@ -1,6 +1,7 @@
 import gzip
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 
 import orjson
@@ -181,6 +182,26 @@ def test_run_uploads_new_hours_and_skips_existing_and_unpublished(
     assert audit["uploaded"]["rows_written"] == 1
     assert audit["missing"]["source_hour"] == "2026-09-01 02:00:00"
     assert audit["skipped"]["rows_written"] is None
+
+
+@pytest.mark.parametrize(("payload", "expected_rows"), [(b"{}\n", None), (b"", 0)])
+def test_overlap_reads_volume_stream_without_a_file_mode(
+    tmp_path, monkeypatch, offline_download, payload, expected_rows
+):
+    class VolumeStream(BytesIO):
+        mode = None  # Databricks SDK download streams expose an unset mode.
+
+    hour = datetime(2026, 9, 1, tzinfo=UTC)
+    sink = gharchive.LocalSink(tmp_path)
+    stream = VolumeStream(gzip.compress(payload))
+    monkeypatch.setattr(sink, "file_size", lambda path: len(stream.getvalue()))
+    monkeypatch.setattr(sink, "open_read", lambda path: stream)
+    monkeypatch.setattr(gharchive, "download", lambda *args: pytest.fail("re-downloaded archive"))
+
+    assert gharchive.run([hour], sink, workers=1) == {"skipped": 1}
+    assert stream.closed
+    [receipt] = (tmp_path / "archive_hours").glob("*-outcomes.json")
+    assert orjson.loads(receipt.read_bytes())["rows_written"] == expected_rows
 
 
 def test_interrupted_empty_hour_recovers_zero_count_on_retry(
