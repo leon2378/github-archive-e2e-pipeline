@@ -119,6 +119,23 @@ answer. Record the chosen label and set the review group to `Owner reviewed` in 
 For a changed input, collect a new reference before scoring it. The evaluation spends no
 additional inference budget.
 
+## Compute usage on Free Edition
+
+The **Compute usage** page reports 30 UTC dates of worker and Lakeflow pipeline usage in
+Databricks units (DBUs), recorded AI classification attempts and DBUs per million bronze rows.
+The denominator uses the date a file loaded, so backfills count on their processing date.
+A day without loaded rows has no efficiency ratio.
+
+**Free Edition costs $0.** The USD column shows a hypothetical paid-tier comparison using
+effective list prices for the displayed usage. Prices match by cloud, SKU, unit and start time.
+Corrections offset original usage. Missing usage or prices leave the estimate blank.
+The comparison excludes shared SQL, model charges, discounts, credits and taxes.
+These figures cannot tell you the remaining fair-use quota. Usage records can arrive late.
+
+The publishing identity needs read access to `system.billing.usage`, `system.billing.list_prices`
+and `system.lakeflow.pipelines` in addition to the health tables. The dashboard uses the
+existing warehouse and refreshes. Pull request checks use synthetic meter and pricing data.
+
 ## Earlier production measurements
 
 Measured in production, Sep 23 – Oct 2, 2026:
