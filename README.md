@@ -72,6 +72,22 @@ The views use the configured warehouse ID to select the workspace and the deploy
 select the worker. The publishing identity needs read access to `system.compute.warehouses` and
 the Lakeflow jobs, run and task timeline tables. System records can arrive after a job finishes.
 
+### Unusual activity
+
+The health page recalculates spikes and drops when the dashboard refreshes. The latest seven-day
+span ends at the newest completed archive. Each observation needs at least four complete matching
+weekday and UTC hour samples from the prior eight weeks. Missing and landed hours stay out of
+the baseline. A confirmed empty hour counts as zero.
+
+A change from the median must reach all three thresholds to be flagged.
+
+- 100 events
+- 50% of the median
+- Three scaled median absolute deviations (3 × 1.4826 × MAD)
+
+These initial thresholds favour larger changes. Inspect the flagged hour and nearby archive
+coverage before interpreting it as a behaviour change. A flag never initiates a backfill.
+
 ## Earlier production measurements
 
 Measured in production, Sep 23 – Oct 2, 2026:

@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: ops_activity_anomalies
+    description: Latest seven days of observed UTC hours with robust same-hour comparisons.
+    columns:
+      - name: source_hour
+        data_tests: [not_null, unique]
+      - name: signal
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Spike', 'Drop', 'Typical', 'Insufficient history']
+
+unit_tests:
+  - name: compare_only_matching_weekly_slots_with_complete_archives
+    model: ops_activity_anomalies
+    given:
+      - input: ref('ops_archive_hours')
+        format: sql
+        rows: |
+          select timestampadd(hour, cast(h.id as int), cast(d as timestamp_ntz)) as source_hour,
+              d as source_date,
+              case when d = date '2026-02-02' and h.id = 1 then 'empty'
+                   when d = date '2026-02-02' and h.id = 4 then 'missing'
+                   when d = date '2026-01-12' and h.id = 3 then 'landed'
+                   else 'loaded' end as state
+          from (select explode(sequence(date '2026-01-05', date '2026-02-02', interval 7 days)) as d)
+          cross join range(6) h
+      - input: ref('fct_hourly_activity')
+        format: sql
+        rows: |
+          select d as event_date, cast(h.id as int) as event_hour,
+              case when d = date '2026-02-02' and h.id in (0, 3, 4, 5) then 2000
+                   when d = date '2026-01-05' and h.id = 0 then 90000
+                   when h.id = 5 and d in (date '2026-01-05', date '2026-01-12') then 2000
+                   else 1000 end as events
+          from (select explode(sequence(date '2026-01-05', date '2026-02-02', interval 7 days)) as d)
+          cross join range(6) h
+          where not (d = date '2026-02-02' and h.id = 1)
+    expect:
+      rows:
+        - {source_hour: "2026-02-02 00:00:00", samples: 4, signal: Spike}
+        - {source_hour: "2026-02-02 01:00:00", samples: 4, signal: Drop}
+        - {source_hour: "2026-02-02 02:00:00", samples: 4, signal: Typical}
+        - {source_hour: "2026-02-02 03:00:00", samples: 3, signal: Insufficient history}
+        - {source_hour: "2026-02-02 05:00:00", samples: 4, signal: Typical}

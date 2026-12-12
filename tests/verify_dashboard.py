@@ -249,6 +249,9 @@ def verify_topics(query, dataset, phase):
 
 
 def verify_health(query, datasets, initial):
+    (counts,) = query(datasets["ds_anomaly_counts"], [])
+    assert counts["spikes"] == counts["drops"] == counts["evaluated"] == "0", counts
+    assert counts["warming_up"] == "168" and not query(datasets["ds_anomaly_hours"], [])
     (health,) = query(datasets["ds_archive_health"], [])
     assert int(health["missing_hours"]) == int(initial), health
     assert health["waiting_hours"] == "0" and int(health["lag_hours"]) >= 0
