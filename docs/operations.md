@@ -1,6 +1,6 @@
 # Operating GitHub Activity Insights
 
-[Project overview](../README.md) · [Dashboard definition](../src/dashboards/gharchive_insights.lvdash.json) · [Warehouse checks](../tests/verify_dashboard.py)
+[Project overview](../README.md) · [Setup](setup.md) · [Data model](data-model.md) · [Dashboard definition](../src/dashboards/gharchive_insights.lvdash.json) · [Warehouse checks](../tests/verify_dashboard.py)
 
 ## Which page answers my question?
 
@@ -9,13 +9,46 @@
 | How busy is GitHub? | Overview | All recorded activity, with the ranking cutoff shown separately |
 | What arrived today? | Today so far (UTC) | Completed and pending hours |
 | Which hours need attention? | Backfill preview | Contiguous ranges and the exclusive end of each range |
-| Which repos moved? | Ranking history | Consecutive observed snapshots, matched by repository ID |
+| Which repos moved? | Ranking history | Consecutive UTC dates, matched by repository ID |
 | Where did the API budget go? | Enrichment budget | Recorded usage, conditional responses and pending metadata |
 | Did a rename change the numbers? | Repo drill-down | Daily activity and attribute history for one ID |
 | When does activity peak? | Activity heatmap | Average events by weekday and UTC hour on complete dates |
 | Did the last run work? | Pipeline health | Failed tasks, archive delay, unresolved hours and abnormal volume |
 | Which topics gained stars? | Topic trends | Comparable weekly totals, coverage and prediction quality |
 | How much compute did we use? | Compute usage | Job and pipeline DBUs, throughput and AI attempts |
+
+## Explore a repository
+
+Find `[dev] GitHub Activity Insights` or `[prod] GitHub Activity Insights` under **Dashboards**.
+The [seven-page sample](dashboard-preview.pdf) follows `demo/repo` through a missing file, a
+ranking change and a metadata update using the public [test fixture](../src/macros/ci_fixture.sql).
+
+1. Start on **Overview** and check the latest complete UTC date. The headline totals include
+   all recorded dates. The leaderboard waits for a complete seven-day window.
+2. Right-click a repository bar and choose **Drill to → Repo drill-down**. You can also use
+   the repository picker. The report follows the same ID for 30 dates, even across a rename
+   or transfer. It includes stars, forks, pull requests, bot share and metadata changes.
+3. Check **Ranking history** for movement against the immediately preceding UTC date.
+   The report leaves movement blank if that snapshot is missing. Reruns replace membership
+   for the same reporting date.
+4. Compare the **Activity heatmap** with **Today so far (UTC)**. The heatmap averages matching
+   weekday hours across complete dates. Today's incomplete hours remain blank until processed.
+
+[Drill-down preview](images/production-repo.png) · [Heatmap preview](images/production-heatmap.png)
+
+## Enrichment and AI labels
+
+**Enrichment budget** counts completed, quota-consuming GitHub fetches by the UTC receipt
+directory. HTTP 304 responses appear separately. A transient retry without a landed receipt
+does not contribute to this count.
+
+The daily classifier uses public repository names, descriptions, topics and languages.
+A repository without a description or GitHub topics needs more metadata. Cached predictions
+remain valid while the input, taxonomy and classifier version match. A metadata change
+invalidates the old label. A failed attempt can be retried on a later UTC date.
+
+The initial deployment classifies at most one eligible repository when it creates the cache,
+within the [daily limits](setup.md#defaults-and-limits). Dashboard queries read saved results.
 
 ## Diagnose a refresh
 
