@@ -51,3 +51,21 @@ Inspect invalid predictions and unscored references separately. Neither contribu
 agreement denominator. A set selected because its predictions disagreed cannot estimate
 overall accuracy. Use fresh examples for an independent check after a taxonomy change.
 Changing the taxonomy also changes the input fingerprint and can refill the inference queue.
+
+## Owner review on 12 December 2026
+
+The project owner confirmed the following six reference labels. The review changes the
+review group only. The original predictions and input hashes remain available for audit.
+
+| Repository | Confirmed reference | Reason |
+|---|---|---|
+| [superpowers](https://github.com/obra/superpowers) | Developer tools | The skills organise the software development process. |
+| [ponytail](https://github.com/DietrichGebert/ponytail) | Developer tools | The guidance aims to simplify coding decisions. |
+| [awesome-design-md](https://github.com/VoltAgent/awesome-design-md) | Web and mobile | The collection delivers reusable interface design systems. |
+| [icm-architect](https://github.com/RinDig/icm-architect) | AI and machine learning | Workspace structure provides the architecture for an agent. |
+| [Argus](https://github.com/Ray-lea/Argus) | Cloud and infrastructure | Monitoring processes is an operating system task. |
+| [iDroid](https://github.com/tiann/iDroid) | Cloud and infrastructure | The implementation provides a virtualized operating system. |
+
+These examples were chosen because the model and reference disagreed. Their group
+agreement describes a targeted error review. Use an independently sampled and reviewed
+set to estimate accuracy for the full ranking.

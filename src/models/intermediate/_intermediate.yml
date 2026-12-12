@@ -19,7 +19,71 @@ models:
       - name: event_id
         data_tests: [unique, not_null]
 
+  - name: int_readme_summaries
+    description: Short public project summaries pinned to specific GitHub README revisions.
+    columns:
+      - name: repo_id
+        data_tests: [unique, not_null]
+      - name: full_name
+        data_tests: [not_null]
+      - name: revision
+        data_tests: [not_null]
+      - name: summary
+        data_tests: [not_null]
+
+  - name: int_repo_topic_inputs
+    description: Current classification inputs, with source provenance and a cache fingerprint.
+    columns:
+      - name: input_source
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['GitHub metadata', 'Pinned README']
+
 unit_tests:
+  - name: readme_fallback_requires_a_public_identity_match_and_empty_metadata
+    model: int_repo_topic_inputs
+    given:
+      - input: ref('rpt_trending_repos')
+        rows:
+          - {repo_id: 1}
+          - {repo_id: 2}
+          - {repo_id: 3}
+          - {repo_id: 4}
+          - {repo_id: 5}
+          - {repo_id: 6}
+          - {repo_id: 7}
+          - {repo_id: 8}
+      - input: ref('dim_repo')
+        format: sql
+        rows: |
+          select 1L repo_id, 'demo/a' full_name, '  ' description, array() topics, 'Go' language, true is_available, 'public' visibility
+          union all select 2L, 'demo/b', 'Live metadata', array(), 'Go', true, 'public'
+          union all select 3L, 'demo/c', null, array('testing'), 'Go', true, 'public'
+          union all select 4L, 'demo/renamed', null, array(), 'Go', true, 'public'
+          union all select 5L, 'demo/e', null, array(), 'Go', false, 'public'
+          union all select 6L, 'demo/f', null, array(), 'Go', true, 'private'
+          union all select 7L, 'demo/g', null, array(), 'Go', true, 'public'
+      - input: ref('int_readme_summaries')
+        rows:
+          - {repo_id: 1, full_name: 'Demo/a', summary: 'Test runner', revision: 'rev'}
+          - {repo_id: 2, full_name: 'demo/b', summary: 'Unused', revision: 'rev'}
+          - {repo_id: 3, full_name: 'demo/c', summary: 'Unused', revision: 'rev'}
+          - {repo_id: 4, full_name: 'demo/old', summary: 'Unused', revision: 'rev'}
+          - {repo_id: 5, full_name: 'demo/e', summary: 'Unused', revision: 'rev'}
+          - {repo_id: 6, full_name: 'demo/f', summary: 'Unused', revision: 'rev'}
+          - {repo_id: 8, full_name: 'demo/g', summary: 'Unused', revision: 'rev'}
+    expect:
+      rows:
+        - {repo_id: 1, input_source: 'Pinned README', has_metadata: true}
+        - {repo_id: 2, input_source: 'GitHub metadata', has_metadata: true}
+        - {repo_id: 3, input_source: 'GitHub metadata', has_metadata: true}
+        - {repo_id: 4, input_source: null, has_metadata: true}
+        - {repo_id: 5, input_source: null, has_metadata: true}
+        - {repo_id: 6, input_source: null, has_metadata: true}
+        - {repo_id: 7, input_source: null, has_metadata: true}
+        - {repo_id: 8, input_source: null, has_metadata: false}
+
   - name: replay_in_a_later_archive_file_counts_once
     model: int_events_by_id
     # dbt requires an existing incremental target to unit-test one. CI bootstraps it explicitly.

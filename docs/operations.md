@@ -43,7 +43,8 @@ directory. HTTP 304 responses appear separately. A transient retry without a lan
 does not contribute to this count.
 
 The daily classifier uses public repository names, descriptions, topics and languages.
-A repository without a description or GitHub topics needs more metadata. Cached predictions
+When both the description and topics are absent, the job checks for a [pinned README summary](data-model.md#classifying-repositories-with-sparse-metadata).
+A repository with neither source stays unclassified. Cached predictions
 remain valid while the input, taxonomy and classifier version match. A metadata change
 invalidates the old label. A failed attempt can be retried on a later UTC date.
 
@@ -119,7 +120,8 @@ the comparison until a fresh prediction is available. Reading the page never run
 [The 26 reference cases](../src/models/intermediate/int_topic_reference.sql) cover all nine labels.
 The examples were selected from public descriptions and tags before the 12 December daily
 classification batch. The previously classified bootstrap repository was excluded.
-Labels proposed by the assistant are **provisional** until a person reviews them. The dashboard
+Six disputed cases were confirmed by the project owner on 12 December. The remaining 20
+references are provisional. The owner-reviewed group was selected for disagreement. The dashboard
 reports each review group separately. This small targeted sample cannot establish accuracy across
 all GitHub repositories.
 

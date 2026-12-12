@@ -76,9 +76,10 @@ outcomes separate from changes in repository attributes.
 | [`ops_repo_enrichment_queue`](../src/models/ops/ops_repo_enrichment_queue.sql) | Eligible repository | Prioritise requests within the daily budget. |
 | [`rpt_enrichment_budget`](../src/models/marts/rpt_enrichment_budget.sql) | Budget date | Summarise recorded requests and remaining allowance. |
 | [`rpt_enrichment_backlog`](../src/models/marts/rpt_enrichment_backlog.sql) | Ranked repository needing metadata | Show queue position and last known outcome. |
+| [`int_readme_summaries`](../src/models/intermediate/int_readme_summaries.sql) | Public repository | Supply a short description from a pinned README when GitHub metadata is sparse. |
 | [`int_repo_topic_inputs`](../src/models/intermediate/int_repo_topic_inputs.sql) | Ranked repository | Fingerprint its public metadata, taxonomy and classifier version. |
 | [`fct_repo_topic_attempts`](../src/models/marts/fct_repo_topic_attempts.sql) | Repository, input hash and UTC attempt date | Store a response for reuse. |
-| [`rpt_repo_topics`](../src/models/marts/rpt_repo_topics.sql) | Ranked repository | Expose its current topic or pending status. |
+| [`rpt_repo_topics`](../src/models/marts/rpt_repo_topics.sql) | Ranked repository | Expose its evidence source, current topic or pending status. |
 | [`rpt_topic_trends`](../src/models/marts/rpt_topic_trends.sql) | Topic and reporting date | Compare a fixed cohort across both weeks. |
 | [`int_topic_reference`](../src/models/intermediate/int_topic_reference.sql) | Reference case | Store the expected label and review group for a fixed input. |
 | [`rpt_topic_evaluation`](../src/models/marts/rpt_topic_evaluation.sql) | Reference case | Compare the exact input against its latest saved prediction. |
@@ -108,3 +109,30 @@ FROM workspace.gharchive_gold.ops_reporting_window
 The default window has 168 hours. A gap in the current week suppresses the ranking.
 A gap only in the prior week leaves the current ranking available and the comparison blank.
 See [Diagnose a refresh](operations.md#diagnose-a-refresh) for the next check.
+
+## Classifying repositories with sparse metadata
+
+The daily queue uses the GitHub description or owner-supplied topics first. When both
+are empty, a short summary of a public README can supply context. The summary must match
+the available public repository by ID and canonical name. A rename, transfer or loss of
+access disables the fallback. The text and the pinned revision are part of the classifier
+input, so changing either invalidates that prediction. Repositories without evidence stay
+unclassified. No topic is assigned by the summary itself.
+
+The source list in [int_readme_summaries](../src/models/intermediate/int_readme_summaries.sql)
+records the source revision for each summary. Review a specific commit before adding a row.
+Current sources are [OpenWorker](https://github.com/andrewyng/openworker/blob/0c3de6c0a1be7ff2ca84f753e2286074bd1ff189/README.md),
+[MFlashKV](https://github.com/MiniMax-AI/MFlashKV/blob/bb41d635687cb3e2e5ae3ab09d13bcba4e5e1ae8/README.md)
+and [OpenUU](https://github.com/onekb/OpenUU/blob/071426bf692d856df6d3a58b9c14827086526403/README.md).
+
+Check coverage by evidence source without running the model.
+
+```sql
+select coalesce(input_source, 'No evidence') as evidence, classification_status, count(*) as repos
+from workspace.gharchive_gold.rpt_repo_topics
+group by input_source, classification_status
+order by evidence, classification_status
+```
+
+At 25 recorded attempts per UTC day, a stable queue of 74 eligible repositories takes at
+least three daily batches. Rankings, metadata and retries can change that estimate.
