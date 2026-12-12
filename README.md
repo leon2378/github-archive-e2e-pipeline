@@ -8,7 +8,7 @@ Track which GitHub repositories are gaining stars, compare activity by AI topic 
 
 [![GitHub Activity Insights overview with human and bot activity by day and the five leading repositories by weekly stars](docs/images/production-overview.png)](docs/dashboard-production.pdf)
 
-*The [12 December 2026 preview](docs/dashboard-production.pdf) shows seven pages from an earlier release. The current dashboard adds Pipeline health, Topic trends and Compute usage.*
+*This [10-page preview](docs/dashboard-production.pdf) uses production results from 12 December 2026. The weekly rankings end on 11 December. Intraday activity covers the first eight hours of 12 December UTC.*
 
 ## How the rankings work
 
@@ -22,7 +22,7 @@ A missing file can look like zero activity. The pipeline checks archive receipts
 
 The leaderboard counts GitHub `WatchEvent` records over each window. Repository IDs keep the history connected across renames and transfers.
 
-[Repository drill-down](docs/images/production-repo.png) · [Activity heatmap](docs/images/production-heatmap.png) · [AI topic coverage](docs/images/production-topics.png)
+[Repository drill-down](docs/images/production-repo.png) · [Activity heatmap](docs/images/production-heatmap.png) · [Enrichment budget](docs/images/production-budget.png)
 
 ## Architecture
 
@@ -50,9 +50,9 @@ The [daily and intraday jobs](resources/gharchive_daily.job.yml) share one queue
 | Daily | 03:00 | Check the last 48 hours, retry up to 24 older gaps, rebuild rankings, enrich metadata and classify eligible repositories. |
 | Intraday | 09:00, 15:00, 21:00 | Recheck the last 12 hours, refresh activity and archive coverage, then update the dashboard. |
 
-- The **Topic trends** page compares weekly stars for the same group of classified repositories. The daily job caches labels across nine topics and limits production to 25 recorded attempts per UTC day.
-- **Pipeline health** reports task failures and compares each hour with the same weekday and time in prior weeks. Missing archives stay out of the baseline.
-- **Compute usage** tracks Databricks units (DBUs) per million rows loaded by the worker and pipeline. The USD column illustrates paid-tier list prices. Free Edition costs $0.
+- The [Topic trends](docs/images/production-topics.png) page compares weekly stars for the same group of classified repositories. The daily job caches labels across nine topics and limits production to 25 recorded attempts per UTC day. [Reviewed examples](docs/topic-review.md) show how the predictions are checked.
+- [Pipeline health](docs/images/production-health.png) reports task failures and compares each hour with the same weekday and time in prior weeks. Missing archives stay out of the baseline.
+- [Compute usage](docs/images/production-compute.png) tracks Databricks units (DBUs) per million rows loaded by the worker and pipeline. The USD column illustrates paid-tier list prices. Free Edition costs $0.
 
 [Design decisions](docs/design.md) · [Data model and example SQL](docs/data-model.md) · [Lakeflow graph](docs/images/pipeline_graph.png)
 
@@ -86,8 +86,8 @@ Look for `data/events/2026-09-01/2026-09-01-0.json.gz`. The end hour is exclusiv
 
 ## Verification
 
-[GitHub Actions](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml) runs Python tests, validates the bundle and checks the dbt project. The [warehouse tests](tests/verify_dashboard.py) replay a missing hour with a duplicate event and check that changing a repository description invalidates its cached topic.
+[GitHub Actions](https://github.com/leon2378/github-archive-e2e-pipeline/actions/workflows/ci.yml) runs Python tests, validates the bundle and checks the dbt project. [Documentation-only changes](docs/setup.md#deploy-through-github-actions) keep those checks and skip production deployment. The [warehouse tests](tests/verify_dashboard.py) replay a missing hour with a duplicate event and check that changing a repository description invalidates its cached topic.
 
-The [verified release](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48939565179) passed **61 Python tests**, executed **29 datasets across 10 published pages** and confirmed all four refresh times.
+The [release checks](https://github.com/leon2378/github-archive-e2e-pipeline/actions/runs/48968621179) cover **74 Python tests**, **29 datasets across 10 published pages** and all four refresh times.
 
 [Earlier measurements](https://github.com/leon2378/github-archive-e2e-pipeline/blob/65c728c538f86b4d7716908eda47201754a79c29/README.md#earlier-production-measurements) · [Archived dashboard results](https://github.com/leon2378/github-archive-e2e-pipeline/blob/65c728c538f86b4d7716908eda47201754a79c29/README.md#archived-dashboard-preview--12-december-2026)
