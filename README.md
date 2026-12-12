@@ -5,8 +5,16 @@
 This Databricks lakehouse pipeline turns public GitHub events from GH Archive into repository
 rankings and activity reports. It checks archive coverage by UTC hour, fetches repository
 metadata such as language, topics and license from the GitHub REST API, and tracks attribute
-changes in a Type 2 slowly changing dimension. The AI/BI dashboard publishes the results.
+changes in a Type 2 slowly changing dimension. Every six hours the pipeline refreshes activity.
+The daily job also ranks repositories and assigns AI topics from their public metadata.
 [GH Archive](https://www.gharchive.org)
+
+[Explore all seven dashboard pages with public test data (PDF)](docs/dashboard-preview.pdf)
+
+The walkthrough follows `demo/repo` through a missing archive, a ranking change and a metadata
+refresh. It also shows how the classifier handles changed input and how the heatmap treats
+incomplete days. The examples use the public warehouse fixtures and dashboard checks.
+[Sample data](src/macros/ci_fixture.sql) · [Dashboard checks](tests/verify_dashboard.py)
 
 ![Published overview showing activity totals, the 8 December reporting date and 168 of 168 hours in both ranking windows](docs/images/dashboard.png)
 
@@ -88,14 +96,19 @@ rows. In `fct_hourly_activity`, the latest event hour was also 01:00 UTC, with
 ```mermaid
 flowchart TD
     ARCHIVE["GH Archive"] --> EVENTS["Event ingestion and bronze/silver processing"]
-    EVENTS --> RANKINGS["dbt activity models and rankings"]
+    EVENTS --> ACTIVITY["dbt hourly and daily activity"]
+    ACTIVITY --> RANKINGS["Daily repository rankings"]
     RANKINGS --> QUEUE["Repository enrichment queue"]
     API["GitHub REST API"] --> ENRICH["Repository metadata ingestion"]
     QUEUE --> ENRICH
     ENRICH --> HISTORY["Bronze/silver metadata and Type 2 history"]
     HISTORY --> METADATA["dbt metadata models"]
-    RANKINGS --> DASHBOARD["AI/BI dashboard"]
+    METADATA --> TOPICS["Cached AI topic classifications"]
+    ACTIVITY --> METRICS["Unity Catalog metric view"]
+    METRICS --> DASHBOARD["AI/BI dashboard"]
+    RANKINGS --> DASHBOARD
     METADATA --> DASHBOARD
+    TOPICS --> DASHBOARD
 ```
 
 In the earlier production run shown below, `silver_events` processed 2 million rows.
@@ -115,7 +128,8 @@ maintain `silver_repo_history`. This run updated 834 repositories.
 | Transformation | **dbt** (dbt-databricks) on a serverless SQL warehouse |
 | Orchestration | **Lakeflow Jobs** refreshes archive activity every six hours and enriches the daily rankings at 03:00 UTC |
 | Infra as code / CI/CD | **Declarative Automation Bundles** (formerly Asset Bundles) + GitHub Actions |
-| Serving | **AI/BI dashboard** + **Genie** (natural-language questions over the gold tables) |
+| Classification | Databricks **`ai_classify`** assigns a topic to eligible trending repositories. Delta Lake stores the results. |
+| Serving | A **Unity Catalog metric view** supplies shared activity measures to the **AI/BI dashboard**. **Genie** answers questions about the gold tables. |
 | Tooling | venv or conda, pip, **ruff**, **pytest** |
 
 ## Design decisions
@@ -299,7 +313,7 @@ dbt_project.yml, packages.yml   dbt project config (package-lock.yml pins dbt_ut
 dbt_profiles/profiles.yml       dbt connection profiles (job + local)
 tests/                          ingestion, silver Spark transforms and dashboard checks
 requirements*.txt               Python dependencies (runtime, dev, local dbt)
-docs/                           dashboard and pipeline screenshots, dashboard PDF
+docs/                           dashboard walkthrough, dated snapshots and pipeline screenshots
 .github/workflows/              ci.yml (lint/test/validate/deploy), backfill.yml (manual backfills)
 ```
 
@@ -376,15 +390,18 @@ Want to see the ingestion without Databricks? Write to a local folder instead:
    against the production gold schema, including the repository and reporting-date parameters.
    A missing view or column fails the workflow. An empty ranking or backlog is a valid result.
 4. At 03:00 UTC, the production job ingests archive hours, refreshes the Lakeflow pipeline and
-   builds the rankings. It then fetches repository metadata, processes the landed records and
-   refreshes the published dashboard. At 09:00, 15:00 and 21:00 UTC, `gharchive_intraday`
-   calls the same job with a 12-hour lookback. These runs update the archive ledger, hourly
-   activity, overview facts and dashboard. The daily run handles older archive repairs,
-   rankings and repository API requests. Both schedules share one queued worker to serialize
+   builds the rankings. It then fetches repository metadata, processes the landed records,
+   classifies eligible repositories and refreshes the published dashboard. At 09:00, 15:00
+   and 21:00 UTC, `gharchive_intraday` calls the same job with a 12-hour lookback. These
+   runs update the archive ledger, hourly activity, overview facts and dashboard. The daily
+   run handles older archive repairs, rankings, GitHub API requests and AI inference.
+   Both schedules share one queued worker to serialize
    writes to the landing volume, pipeline and gold tables. Dev schedules are paused.
-   Lakeflow emails you if a task fails.
+   Check the task outcomes if Lakeflow reports `SUCCESS_WITH_FAILURES`. The pipeline can
+   process files that landed successfully even when another hour failed to download.
 5. To backfill history, open **Manual backfill** in the Actions tab, click **Run workflow**, and
-   enter a `start`/`end` range. The next daily run processes the backfilled files.
+   enter a `start`/`end` range in UTC. The start is inclusive and the end is exclusive.
+   The next scheduled refresh processes the files. The daily job updates the rankings.
 6. If a change deletes or recreates a resource (for example, renaming one), CI stops at
    **Deploy to prod** instead of applying it. Review the plan, apply it yourself, then re-run the
    failed job in the Actions tab:
@@ -399,14 +416,15 @@ backfills the missing hour with one new event and one replay. The expected resul
 events and 0% star growth across two complete windows. The check also upgrades legacy activity
 tables and exercises same-day enrichment. It verifies that a newly ranked repository enters the
 queue, then appears with its language and history after the metadata refresh updates the same
-reporting date. The enrichment budget and backlog reflect the new fetch. CI removes the temporary
-schema when the checks finish.
+reporting date. The enrichment budget and backlog reflect the new fetch. CI checks that a repeat
+classification reuses its result and a changed description hides the old topic when the budget
+is exhausted. It removes the temporary schema when the checks finish.
 
 ### 4. The dashboard
 
 The **GitHub Activity Insights** AI/BI dashboard is deployed with the bundle, like the pipeline
 and job. Find it under **Dashboards** as `[dev] GitHub Activity Insights` or
-`[prod] GitHub Activity Insights`. It contains:
+`[prod] GitHub Activity Insights`. The **Overview** page includes the following charts and measures.
 
 - KPIs: events, active repos, stars, PRs merged, releases, and bot share
 - the top 20 trending repos coloured by language, next to the trending languages
@@ -420,6 +438,7 @@ window. The hourly charts, daily charts and most-active enrichment list use comp
 Rankings appear once the current seven-day window is complete. Growth appears once the previous
 seven days are complete as well. A day with three hours at the nightly cutoff cannot depress the
 weekly growth rate.
+
 **Today so far (UTC)** shows hourly event counts, bot share, archive status and the most recent
 loaded source hour. Pending hours have blank counts. A completed archive with zero events shows 0.
 
