@@ -6,7 +6,7 @@ with latest as (
     qualify row_number() over (partition by repo_id, input_hash order by attempted_at desc) = 1
 )
 
-select i.as_of_date, i.trending_rank, i.repo_id, i.repo_name, t.ai_topic, t.attempted_at,
+select i.as_of_date, i.trending_rank, i.repo_id, i.repo_name, i.input_source, t.ai_topic, t.attempted_at,
     case when not i.has_metadata then 'Awaiting metadata'
          when i.input_hash is null then 'Insufficient metadata'
          when t.ai_topic is not null then 'Classified'
