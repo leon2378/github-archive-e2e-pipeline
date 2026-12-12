@@ -4,7 +4,7 @@
 
 Track which GitHub repositories are gaining stars, compare activity by AI topic and spot unusual changes in hourly traffic. This pipeline refreshes [GH Archive](https://www.gharchive.org/) data every six hours on **Databricks Free Edition** using PySpark, Delta Lake and dbt.
 
-[**Dashboard preview (PDF)**](docs/dashboard-production.pdf) · [Explore all 10 pages](docs/operations.md) · [Run locally](#run-locally) · [Deploy to Databricks](docs/setup.md)
+[**Watch the 45-second demo**](docs/demo.md) · [Dashboard PDF](docs/dashboard-production.pdf) · [Explore all 10 pages](docs/operations.md) · [Run locally](#run-locally) · [Deploy to Databricks](docs/setup.md)
 
 [![GitHub Activity Insights overview with human and bot activity by day and the five leading repositories by weekly stars](docs/images/production-overview.png)](docs/dashboard-production.pdf)
 
@@ -79,6 +79,7 @@ Look for `data/events/2026-09-01/2026-09-01-0.json.gz`. The end hour is exclusiv
 
 | Goal | Start here |
 |---|---|
+| Follow the weekly leader from archive files to topic trends | [Captioned walkthrough](docs/demo.md) · [Download MP4](https://github.com/leon2378/github-archive-e2e-pipeline/raw/refs/heads/main/docs/github-activity-insights.mp4) |
 | Run tests or deploy a dev workspace | [Setup and deployment](docs/setup.md) |
 | Understand a failed refresh or a missing ranking | [Dashboard and troubleshooting guide](docs/operations.md) |
 | Inspect the pipeline code | [Ingestion](ingestion/) · [Lakeflow transformations](src/gharchive_etl/transformations/) · [dbt models](src/models/) · [Dashboard JSON](src/dashboards/gharchive_insights.lvdash.json) |
