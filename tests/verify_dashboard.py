@@ -267,6 +267,22 @@ def verify_health(query, datasets, initial):
     assert partial["failed_task_count"] == "1" and partial["failed_tasks"] == "ingest_gharchive"
 
 
+def verify_topic_trends(query, datasets, phase):
+    (coverage,) = query(datasets["ds_topic_coverage"], [])
+    assert coverage["ranked"] == "1"
+    assert int(coverage["classified"]) == int(phase == "repaired"), coverage
+    assert int(coverage["pending"]) == int(phase == "topic_changed"), coverage
+    assert int(coverage["needs_metadata"]) == int(phase == "initial"), coverage
+    rows = query(datasets["ds_topic_trends"], [])
+    if phase == "repaired":
+        (trend,) = rows
+        assert trend["stars"] == trend["prior_stars"] == "168", trend
+        assert float(trend["share_pct"]) == 100 and float(trend["growth_pct"]) == 0
+        assert trend["leading_repo"] == "demo/repo"
+    else:
+        assert not rows, rows
+
+
 def main(phase):
     board = Path("src/dashboards/gharchive_insights.lvdash.json").read_text(encoding="utf-8")
     release = json.loads(board)
@@ -285,6 +301,7 @@ def main(phase):
         warehouse_id=os.environ["DBT_WAREHOUSE_ID"],
     )
     verify_topics(query, datasets["ds_repo_topics"], phase)
+    verify_topic_trends(query, datasets, phase)
     if phase == "topic_changed":
         return
     initial = phase == "initial"

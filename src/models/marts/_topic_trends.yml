@@ -1,0 +1,28 @@
+version: 2
+
+models:
+  - name: rpt_topic_trends
+    description: Weekly activity for the classified subset of the current top 100 repositories.
+
+unit_tests:
+  - name: topic_growth_uses_same_cohort_and_complete_comparisons
+    model: rpt_topic_trends
+    given:
+      - input: ref('rpt_trending_repos')
+        rows:
+          - {as_of_date: "2026-01-14", repo_id: 1, repo_name: "a/one", trending_rank: 1, stars_in_window: 12, stars_prior_window: 10, forks_in_window: 2}
+          - {as_of_date: "2026-01-14", repo_id: 2, repo_name: "a/two", trending_rank: 2, stars_in_window: 8, stars_prior_window: 0, forks_in_window: 1}
+          - {as_of_date: "2026-01-14", repo_id: 3, repo_name: "b/new", trending_rank: 3, stars_in_window: 5, stars_prior_window: 0, forks_in_window: 3}
+          - {as_of_date: "2026-01-14", repo_id: 4, repo_name: "c/queued", trending_rank: 4, stars_in_window: 4}
+          - {as_of_date: "2026-01-14", repo_id: 5, repo_name: "d/stale", trending_rank: 5, stars_in_window: 3}
+      - input: ref('rpt_repo_topics')
+        rows:
+          - {as_of_date: "2026-01-14", repo_id: 1, ai_topic: Education, classification_status: Classified}
+          - {as_of_date: "2026-01-14", repo_id: 2, ai_topic: Education, classification_status: Classified}
+          - {as_of_date: "2026-01-14", repo_id: 3, ai_topic: Security, classification_status: Classified}
+          - {as_of_date: "2026-01-14", repo_id: 4, ai_topic: null, classification_status: Queued}
+          - {as_of_date: "2026-01-13", repo_id: 5, ai_topic: Security, classification_status: Classified}
+    expect:
+      rows:
+        - {ai_topic: Education, repositories: 2, stars: 20, prior_stars: 10, star_change: 10, growth_pct: 100.0, share_pct: 80.0, leading_repo: "a/one"}
+        - {ai_topic: Security, repositories: 1, stars: 5, prior_stars: 0, star_change: 5, growth_pct: null, share_pct: 20.0, leading_repo: "b/new"}
