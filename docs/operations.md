@@ -128,10 +128,9 @@ taxonomy or model version cannot substitute a new prediction for an older exampl
 is the number of matches divided by valid predictions. Invalid and unmatched predictions have
 separate counts. No scored cases means no percentage.
 
-To review a case, examine the original metadata and label rationale independently of the model
-answer. Record the chosen label and set the review group to `Owner reviewed` in a pull request.
-For a changed input, collect a new reference before scoring it. The evaluation spends no
-additional inference budget.
+Use the [blind review and disagreement guide](topic-review.md) to assess the original metadata
+before seeing the model response. A changed input needs a new reference before scoring it.
+The evaluation uses saved predictions and spends no additional inference budget.
 
 ## Compute usage on Free Edition
 

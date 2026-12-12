@@ -23,6 +23,17 @@ models:
                          'Games and media', Education, Other]
   - name: rpt_topic_evaluation
     description: Latest cached prediction for each exact benchmark input, with unmatched cases retained.
+    columns:
+      - name: repo_id
+        data_tests: [not_null, unique]
+      - name: review_input
+        description: Public classifier input for blind review, only for the original ID and hash.
+      - name: evidence_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Available', 'Outside ranking', 'Missing metadata', 'Changed input']
 
 unit_tests:
   - name: topic_evaluation_requires_identity_and_fingerprint
@@ -34,6 +45,12 @@ unit_tests:
           - {repo_id: 2, input_hash: b, expected_topic: Security}
           - {repo_id: 3, input_hash: c, expected_topic: Other}
           - {repo_id: 4, input_hash: d, expected_topic: Other}
+      - input: ref('int_repo_topic_inputs')
+        rows:
+          - {repo_id: 1, input_hash: a, classifier_input: 'Original project'}
+          - {repo_id: 2, input_hash: new, classifier_input: 'Different description'}
+          - {repo_id: 3, input_hash: null}
+          - {repo_id: 8, input_hash: d, classifier_input: 'Different repository'}
       - input: ref('fct_repo_topic_attempts')
         rows:
           - {repo_id: 1, input_hash: a, attempted_at: "2026-01-01 00:00:00", response_json: '{"error_message":"busy"}'}
@@ -44,7 +61,7 @@ unit_tests:
           - {repo_id: 8, input_hash: d, attempted_at: "2026-01-02 00:00:00", response_json: '{"response":["Other"]}'}
     expect:
       rows:
-        - {repo_id: 1, verdict: Match}
-        - {repo_id: 2, verdict: Mismatch}
-        - {repo_id: 3, verdict: 'No valid label'}
-        - {repo_id: 4, verdict: 'Not scored'}
+        - {repo_id: 1, verdict: Match, review_input: 'Original project', evidence_status: Available}
+        - {repo_id: 2, verdict: Mismatch, review_input: null, evidence_status: 'Changed input'}
+        - {repo_id: 3, verdict: 'No valid label', review_input: null, evidence_status: 'Missing metadata'}
+        - {repo_id: 4, verdict: 'Not scored', review_input: null, evidence_status: 'Outside ranking'}
