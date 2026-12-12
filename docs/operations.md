@@ -2,20 +2,24 @@
 
 [Project overview](../README.md) · [Setup](setup.md) · [Data model](data-model.md) · [Dashboard definition](../src/dashboards/gharchive_insights.lvdash.json) · [Warehouse checks](../tests/verify_dashboard.py)
 
+The [10-page production preview](dashboard-production.pdf) shows results from 12 December 2026.
+The table links to one image per page, rendered from the production queries. Activity and health reflect
+the 09:00 UTC refresh. Topic coverage includes the subsequent review of missing metadata.
+
 ## Which page answers my question?
 
 | Question | Dashboard page | What to check |
 |---|---|---|
-| How busy is GitHub? | Overview | All recorded activity, with the ranking cutoff shown separately |
-| What arrived today? | Today so far (UTC) | Completed and pending hours |
-| Which hours need attention? | Backfill preview | Contiguous ranges and the exclusive end of each range |
-| Which repos moved? | Ranking history | Consecutive UTC dates, matched by repository ID |
-| Where did the API budget go? | Enrichment budget | Recorded usage, conditional responses and pending metadata |
-| Did a rename change the numbers? | Repo drill-down | Daily activity and attribute history for one ID |
-| When does activity peak? | Activity heatmap | Average events by weekday and UTC hour on complete dates |
-| Did the last run work? | Pipeline health | Failed tasks, archive delay, unresolved hours and abnormal volume |
-| Which topics gained stars? | Topic trends | Comparable weekly totals, coverage and prediction quality |
-| How much compute did we use? | Compute usage | Job and pipeline DBUs, throughput and AI attempts |
+| How busy is GitHub? | [Overview](images/production-overview.png) | All recorded activity, with the ranking cutoff shown separately |
+| What arrived today? | [Today so far (UTC)](images/production-today.png) | Completed and pending hours |
+| Which hours need attention? | [Backfill preview](images/production-backfill.png) | Contiguous ranges and the exclusive end of each range |
+| Which repos moved? | [Ranking history](images/production-ranking.png) | Consecutive UTC dates, matched by repository ID |
+| Where did the API budget go? | [Enrichment budget](images/production-budget.png) | Recorded usage, conditional responses and pending metadata |
+| Did a rename change the numbers? | [Repo drill-down](images/production-repo.png) | Daily activity and attribute history for one ID |
+| When does activity peak? | [Activity heatmap](images/production-heatmap.png) | Average events by weekday and UTC hour on complete dates |
+| Did the last run work? | [Pipeline health](images/production-health.png) | Failed tasks, archive delay, unresolved hours and abnormal volume |
+| Which topics gained stars? | [Topic trends](images/production-topics.png) | Comparable weekly totals, coverage and prediction quality |
+| How much compute did we use? | [Compute usage](images/production-compute.png) | Job and pipeline DBUs, throughput and AI attempts |
 
 ## Explore a repository
 
@@ -34,8 +38,6 @@ ranking change and a metadata update using the public [test fixture](../src/macr
 4. Compare the **Activity heatmap** with **Today so far (UTC)**. The heatmap averages matching
    weekday hours across complete dates. Today's incomplete hours remain blank until processed.
 
-[Drill-down preview](images/production-repo.png) · [Heatmap preview](images/production-heatmap.png)
-
 ## Enrichment and AI labels
 
 **Enrichment budget** counts completed, quota-consuming GitHub fetches by the UTC receipt
@@ -50,6 +52,11 @@ invalidates the old label. A failed attempt can be retried on a later UTC date.
 
 The initial deployment classifies at most one eligible repository when it creates the cache,
 within the [daily limits](setup.md#defaults-and-limits). Dashboard queries read saved results.
+
+On Free Edition, let the 03:00 UTC job work through the queue in rank order. At the default
+25 attempts per day, 74 eligible repositories need at least three more daily runs. The
+ranking can change between runs, and failed attempts count against the daily limit. Check
+**Enrichment budget** for missing metadata and **Topic trends** for current coverage.
 
 ## Diagnose a refresh
 
